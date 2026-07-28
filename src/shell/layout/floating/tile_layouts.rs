@@ -138,6 +138,15 @@ pub const TILE_LAYOUTS: &[TileLayout] = &[
             TileCell::new(0.5, 0.5, 0.5, 0.5),
         ],
     },
+    // Two columns, the left one twice the width of the right. Measured off the reference:
+    // 63px against 31px in a 98px group.
+    TileLayout {
+        id: "two-thirds",
+        cells: &[
+            TileCell::new(0.0, 0.0, 2.0 / 3.0, 1.0),
+            TileCell::new(2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0),
+        ],
+    },
     // One large left, two stacked right.
     TileLayout {
         id: "left-big",
