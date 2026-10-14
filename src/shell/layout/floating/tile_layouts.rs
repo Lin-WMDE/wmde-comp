@@ -158,6 +158,14 @@ pub const TILE_LAYOUTS: &[TileLayout] = &[
             TileCell::new(0.5, 0.0, 0.5, 1.0),
         ],
     },
+    // Two rows: the halves turned on their side. Not on the reference, added on request.
+    TileLayout {
+        id: "rows",
+        cells: &[
+            TileCell::new(0.0, 0.0, 1.0, 0.5),
+            TileCell::new(0.0, 0.5, 1.0, 0.5),
+        ],
+    },
     // Four quarters.
     TileLayout {
         id: "quarters",
