@@ -22,6 +22,7 @@
 	(appid: "Com.github.donadigo.eddy", titles: [".*"]),
 	(appid: "fun.wmde.files.dialog", titles: [".*"]),
 	(appid: "fun.wmde.files.operations", titles: [".*"]),
+	(appid: "fun.wmde.Archiver.progress", titles: [".*"]),
 	(appid: "com.system76.CosmicFilesDialog", titles: [".*"]),
 	(appid: "com.system76.CosmicStoreDialog", titles: [".*"]),
 	(appid: "Enpass", titles: ["Enpass Assistant"]),
