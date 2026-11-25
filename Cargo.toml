@@ -3,11 +3,11 @@ authors = ["Victoria Brekenfeld"]
 edition = "2024"
 license = "GPL-3.0-only"
 name = "wmde-comp"
-version = "1.2.0"
-rust-version = "1.93"
+version = "1.12.0"
+rust-version = "1.95"
 
 [workspace]
-members = ["cosmic-comp-config"]
+members = ["cosmic-comp-config", "cosmic-comp-ipc"]
 
 [dependencies]
 anyhow = { version = "1.0.102", features = ["backtrace"] }
@@ -17,11 +17,12 @@ cosmic-comp-config = { path = "cosmic-comp-config", features = [
     "libdisplay-info",
     "output",
 ] }
+cosmic-comp-ipc = { path = "cosmic-comp-ipc" }
 cosmic-config = { path = "../libcosmic/cosmic-config", features = [
     "calloop",
     "macro",
 ] }
-cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "160b086", default-features = false, features = [
+cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", default-features = false, features = [
     "server",
 ] }
 # wmde-bg renamed its config crate to `wmde-bg-config` (ships the `fun.wmde.Background`
@@ -32,9 +33,7 @@ cosmic-settings-config = { git = "https://github.com/pop-os/cosmic-settings-daem
 cosmic-settings-daemon-config = { git = "https://github.com/pop-os/cosmic-settings-daemon", features = [
     "greeter",
 ] }
-cosmic-text = { version = "0.19", features = [
-    "shape-run-cache",
-] }
+cosmic-text = { version = "0.19", features = ["shape-run-cache"] }
 libdisplay-info = "0.3.0"
 egui = { version = "0.31.1", optional = true }
 egui_plot = { version = "0.31.0", optional = true }
@@ -76,21 +75,21 @@ tracing-subscriber = { version = "0.3.22", features = [
     "tracing-log",
 ] }
 tracy-client = { version = "0.18.4", default-features = false }
+wayland-server = { version = "0.31.13", features = ["libwayland_1_23"] }
 wayland-backend = "0.3.12"
 wayland-scanner = "0.31.8"
 xcursor = "0.3.10"
 xdg = "^3.0"
 xdg-user = "0.2.1"
 xkbcommon = "0.9"
-zbus = "5.14.0"
+zbus = "6.2.1"
 profiling = { version = "1.0" }
 rustix = { version = "1.1.4", features = ["process"] }
 rand = "0.10"
 # CLI arguments
 clap_lex = "1.0"
 parking_lot = "0.12.5"
-logind-zbus = { version = "5.3.2", optional = true }
-futures-executor = { version = "0.3.32" }
+cosmic-login1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 futures-util = "0.3.32"
 glam = { version = "0.33", default-features = false, features = ["std"] }
 smallvec = "1.15.2"
@@ -129,7 +128,7 @@ optional = true
 [features]
 debug = ["egui", "egui_plot", "smithay-egui", "anyhow/backtrace"]
 default = ["systemd"]
-logind = ["logind-zbus"]
+logind = ["cosmic-login1-zbus"]
 systemd = ["libsystemd", "logind", "tracing-journald"]
 profile-with-tracy = ["profiling/profile-with-tracy", "tracy-client/default"]
 profile-with-tracy-gpu = ["profile-with-tracy", "smithay/tracy_gpu_profiling"]
@@ -183,6 +182,7 @@ iced_runtime = { path = "../libcosmic/iced/runtime" }
 iced_tiny_skia = { path = "../libcosmic/iced/tiny_skia" }
 iced_wgpu = { path = "../libcosmic/iced/wgpu" }
 iced_widget = { path = "../libcosmic/iced/widget" }
+cosmic-launch = { path = "../libcosmic/cosmic-launch" }
 
 # Shortcuts/WindowRules config crates come from the wmde-settings-daemon fork (original
 # crate names and directories kept). This is how wmde-comp reads the fun.wmde.Settings.*
@@ -191,8 +191,10 @@ iced_widget = { path = "../libcosmic/iced/widget" }
 cosmic-settings-config = { path = "../wmde-settings-daemon/config" }
 cosmic-settings-daemon-config = { path = "../wmde-settings-daemon/cosmic-settings-daemon-config" }
 
-[patch."https://github.com/pop-os/cosmic-protocols"]
-cosmic-protocols = { git = "https://github.com/pop-os//cosmic-protocols", branch = "main" }
+# WMDE: every crate of pop-os/dbus-settings-bindings comes from our bindings fork, the one
+# table for that source (cosmic-login1-zbus for logind, plus what libcosmic pulls by git).
+[patch."https://github.com/pop-os/dbus-settings-bindings"]
+cosmic-login1-zbus = { path = "../wmde-dbus-settings-bindings/login1" }
 
 [patch.crates-io]
 smithay = { git = "https://github.com/smithay/smithay.git", rev = "8a27023" }

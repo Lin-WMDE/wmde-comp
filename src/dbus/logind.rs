@@ -2,7 +2,7 @@ use std::{collections::HashMap, os::fd::OwnedFd};
 
 use anyhow::{Context, Result};
 use calloop::{InsertError, LoopHandle, stream::StreamSource};
-use logind_zbus::{
+use cosmic_login1_zbus::{
     manager::{InhibitType::HandleLidSwitch, ManagerProxy},
     session::SessionProxy,
 };
@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub fn inhibit_lid(common: &Common) -> Result<OwnedFd> {
-    let fd = futures_executor::block_on(async {
+    let fd = zbus::block_on(async {
         let conn = common.dbus_state.system_conn().await?;
         let manager = ManagerProxy::new(conn).await?;
         manager
@@ -31,7 +31,7 @@ pub fn inhibit_lid(common: &Common) -> Result<OwnedFd> {
 }
 
 pub fn lid_closed(common: &Common) -> Result<bool> {
-    futures_executor::block_on(async {
+    zbus::block_on(async {
         let conn = common.dbus_state.system_conn().await?;
         let manager = ManagerProxy::new(conn).await?;
         manager
@@ -73,7 +73,7 @@ pub async fn session_lock_task(
         .await
         .context("Failed to find our own logind session")?;
     let session = SessionProxy::builder(&conn)
-        .path(path)?
+        .path(path)
         .build()
         .await
         .context("Failed to build a logind session proxy")?;

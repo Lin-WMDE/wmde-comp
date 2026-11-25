@@ -1,9 +1,6 @@
 use std::{
     fmt,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
 use calloop::LoopHandle;
@@ -11,11 +8,11 @@ use cosmic::{
     Apply as _, Task,
     iced::{
         Alignment, Background,
-        core::{Border, Length, Rectangle as IcedRectangle, alignment::Horizontal},
-        widget::{self as iced_widget, Row, text::Style as TextStyle},
+        core::{Border, Length, Rectangle as IcedRectangle},
+        widget::{Row, text::Style as TextStyle},
     },
     theme,
-    widget::{button, icon::from_name, menu, menu::menu_column::MenuColumn, space, text},
+    widget::{self, button, icon::from_name, menu, menu::menu_column::MenuColumn, space, text},
 };
 use smithay::{
     backend::{
@@ -218,21 +215,21 @@ impl Item {
 #[derive(Debug)]
 pub struct ContextMenu {
     items: Vec<Item>,
-    selected: AtomicBool,
-    row_width: Mutex<Option<f32>>,
+    selected: bool,
+    row_width: Option<f32>,
 }
 
 impl ContextMenu {
     pub fn new(items: Vec<Item>) -> ContextMenu {
         ContextMenu {
             items,
-            selected: AtomicBool::new(false),
-            row_width: Mutex::new(None),
+            selected: false,
+            row_width: None,
         }
     }
 
-    pub fn set_row_width(&self, width: f32) {
-        *self.row_width.lock().unwrap() = Some(width);
+    pub fn set_row_width(&mut self, width: f32) {
+        self.row_width = Some(width);
     }
 }
 
@@ -266,7 +263,7 @@ impl Program for ContextMenu {
             Message::ItemPressed(idx) => {
                 if let Some(Item::Entry { on_press, .. }) = self.items.get_mut(idx) {
                     (on_press)(loop_handle);
-                    self.selected.store(true, Ordering::SeqCst);
+                    self.selected = true;
                 }
                 // TODO: If Submenu, then also expand on "Pressed" for touch events.
                 // But right now we don't have any touch responsive menus with submenus
@@ -299,7 +296,7 @@ impl Program for ContextMenu {
 
                             let min_size = element.minimum_size();
                             element.with_program(|p| {
-                                *p.row_width.lock().unwrap() = Some(min_size.w as f32);
+                                p.row_width = Some(min_size.w as f32);
                             });
                             element.resize(min_size);
 
@@ -401,12 +398,7 @@ impl Program for ContextMenu {
     }
 
     fn view(&self) -> cosmic::Element<'_, Self::Message> {
-        let width = self
-            .row_width
-            .lock()
-            .unwrap()
-            .map(Length::Fixed)
-            .unwrap_or(Length::Shrink);
+        let width = self.row_width.map(Length::Fixed).unwrap_or(Length::Shrink);
         let mode = match width {
             Length::Shrink => Length::Shrink,
             _ => Length::Fill,
@@ -415,7 +407,7 @@ impl Program for ContextMenu {
         MenuColumn::with_children(self.items.iter().enumerate().map(|(idx, item)| {
             match item {
                 Item::Separator => menu::divider(),
-                Item::Submenu { title, .. } => Row::with_children(vec![
+                Item::Submenu { title, .. } => Row::with_children([
                     menu::icon_column(None),
                     text::body(title).width(mode).into(),
                     space::horizontal().width(16).into(),
@@ -445,7 +437,7 @@ impl Program for ContextMenu {
                                 .size(menu::ICON_SIZE)
                                 .prefer_svg(true)
                                 .icon()
-                                .class(theme::Svg::custom(|theme| iced_widget::svg::Style {
+                                .class(theme::Svg::custom(|theme| widget::svg::Style {
                                     color: Some(theme.cosmic().accent.base.into()),
                                 }))
                                 .into()
@@ -465,12 +457,12 @@ impl Program for ContextMenu {
                                 theme::Text::Default
                             })
                             .into(),
-                        space::horizontal().width(16).into(),
+                        space().width(16).into(),
                     ];
                     if let Some(shortcut) = shortcut.as_ref() {
                         components.push(
                             text::body(shortcut)
-                                .align_x(Horizontal::Right)
+                                .align_x(Alignment::End)
                                 .width(Length::Shrink)
                                 .class(theme::Text::Custom(|theme| {
                                     let mut color = theme.cosmic().background(false).component.on;
@@ -500,13 +492,13 @@ impl Program for ContextMenu {
             }
         }))
         .width(Length::Shrink)
-        .apply(iced_widget::container)
+        .apply(widget::container)
         // 1 px border plus the menu padding
         .padding(1.0 + menu::PADDING)
         .class(theme::Container::custom(|theme| {
             let cosmic = theme.cosmic();
             let component = &cosmic.background(cosmic.frosted_windows).component;
-            iced_widget::container::Style {
+            widget::container::Style {
                 snap: true,
                 icon_color: Some(cosmic.accent.base.into()),
                 text_color: Some(component.on.into()),
@@ -1322,7 +1314,7 @@ impl MenuGrab {
         let element = IcedElement::new(ContextMenu::new(items), Size::default(), handle, theme);
         let min_size = element.minimum_size();
         element.with_program(|p| {
-            *p.row_width.lock().unwrap() = Some(min_size.w as f32);
+            p.row_width = Some(min_size.w as f32);
         });
         element.resize(min_size);
 
