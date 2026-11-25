@@ -69,8 +69,11 @@ impl Default for AppearanceConfig {
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DecorationPreference {
-    ClientSide,
+    // WMDE: client-side decorations by default. Every window of the stack draws its own frame
+    // and title bar; upstream moved the default to ServerSide in 1.12 (63dacd14), which would
+    // give foreign clients that never call set_mode the compositor's title bar instead.
     #[default]
+    ClientSide,
     ServerSide,
 }
 
