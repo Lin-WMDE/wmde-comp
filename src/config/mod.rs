@@ -210,11 +210,6 @@ impl Config {
         // Listen for updates to the toolkit config
         if let Ok(tk_config) = CosmicTk::config() {
             fn handle_new_toolkit_config(config: CosmicTk, state: &mut State) {
-                if cosmic::icon_theme::default() != config.icon_theme {
-                    cosmic::icon_theme::set_default(config.icon_theme.clone());
-                    state.common.update_xwayland_settings();
-                }
-
                 let mut workspace_guard = state.common.workspace_state.update();
                 state.common.shell.write().update_toolkit(
                     config,
@@ -1062,6 +1057,13 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                     "window_switcher",
                 );
                 state.common.config.cosmic_conf.window_switcher = new;
+            }
+            "cursor_size" => {
+                let new = get_config::<Option<u32>>(&config, "cursor_size");
+                if new != state.common.config.cosmic_conf.cursor_size {
+                    state.common.config.cosmic_conf.cursor_size = new;
+                    crate::backend::render::cursor::reload_cursors(state);
+                }
             }
             "cursor_hide" => {
                 let new = get_config::<CursorHideConfig>(&config, "cursor_hide");
