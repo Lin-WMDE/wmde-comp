@@ -1274,13 +1274,16 @@ impl State {
                         );
                         // Decide on action if first update
                         if first_update {
+                            // WMDE: not natural unless the user turned it on, as for touchpad
+                            // scrolling (`input_config::update_device`); upstream 1.12 defaults
+                            // to natural here (88a3421f).
                             let natural_scroll = if let Some(scroll_config) =
                                 &self.common.config.cosmic_conf.input_touchpad.scroll_config
                                 && let Some(natural) = scroll_config.natural_scroll
                             {
                                 natural
                             } else {
-                                true
+                                false
                             };
                             activate_action = match gesture_state.fingers {
                                 3 => None, // TODO: 3 finger gestures
