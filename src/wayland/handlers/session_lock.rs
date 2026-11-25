@@ -104,9 +104,9 @@ pub fn cancel_grabs(state: &mut State) {
         //
         // The target is always `None` at this point: `lock` and the blank lock in
         // `dbus::logind` both install `SessionLock` with an empty `surfaces` map. Handing the
-        // locker its focus is `new_surface`'s job - `refresh_focus` cannot do it, because with
-        // no focus and an empty focus stack it treats the state as valid and returns before it
-        // would call `update_focus_target`.
+        // locker its focus is `new_surface`'s job. Since upstream ec674cd7 `refresh_focus` gets
+        // there too (under a session lock an empty focus stack no longer counts as valid), but
+        // only on its next pass, up to 150 ms later.
         //
         // `Shell::set_focus` takes `shell.write()` itself, so no guard may be held here. It
         // appends to the focus stack for window targets only, so clearing focus leaves the
@@ -186,10 +186,10 @@ impl SessionLockHandler for State {
                 .insert(output.clone(), lock_surface.clone());
 
             // WMDE: hand this surface the keyboard, or the locker never receives a keystroke.
-            // `cancel_grabs` cleared focus when the lock engaged, and `Common::refresh_focus`
-            // does not recover from that: with no focus and an empty focus stack it treats the
-            // state as valid and returns before it would ask `update_focus_target` for the
-            // lock surface. A password field that swallows every key looks like a hung locker.
+            // `cancel_grabs` cleared focus when the lock engaged. Since upstream ec674cd7
+            // `Common::refresh_focus` recovers from that too, but only on its next pass, up to
+            // 150 ms later, and the keys typed before it would be lost. A password field that
+            // swallows keys looks like a hung locker.
             seats = shell
                 .seats
                 .iter()
