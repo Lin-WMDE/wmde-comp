@@ -38,7 +38,8 @@ use smithay::{
     },
     render_elements,
     utils::{
-        Buffer as BufferCoords, Logical, Monotonic, Physical, Point, Scale, Size, Time, Transform,
+        Buffer as BufferCoords, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time,
+        Transform,
     },
     wayland::compositor::{get_role, with_states},
 };
@@ -113,6 +114,11 @@ impl Cursor {
             kind: CursorKind::Xcursor(icons),
             size,
         }
+    }
+
+    /// WMDE: whether frames are rasterized from SVG, so any pixel size is exact.
+    pub fn is_svg(&self) -> bool {
+        matches!(self.kind, CursorKind::Svg(_))
     }
 
     pub fn get_image(&self, scale: u32, millis: u32) -> Image {
@@ -569,8 +575,8 @@ impl CursorStateInner {
     }
 
     /// Reload theme and size (see [`load_cursor_env`]), dropping every cached image.
-    pub fn reload_theme(&mut self, size: Option<u32>) {
-        let (theme, size) = load_cursor_theme(size);
+    pub fn reload_theme(&mut self, theme: Option<&str>, size: Option<u32>) {
+        let (theme, size) = load_cursor_theme(theme, size);
         self.cursor_theme = theme;
         self.cursor_size = size;
         self.cursors.clear();
@@ -709,10 +715,11 @@ pub fn reload_cursors(state: &mut crate::state::State) {
     let seats: Vec<_> = state.common.shell.read().seats.iter().cloned().collect();
     for seat in seats {
         if let Some(cursor_state) = seat.user_data().get::<CursorState>() {
+            let conf = &state.common.config.cosmic_conf;
             cursor_state
                 .lock()
                 .unwrap()
-                .reload_theme(state.common.config.cosmic_conf.cursor_size);
+                .reload_theme(conf.cursor_theme.as_deref(), conf.cursor_size);
         }
     }
     state.common.update_xwayland_settings();
@@ -722,11 +729,20 @@ pub fn reload_cursors(state: &mut crate::state::State) {
     }
 }
 
-/// The cursor theme name and size: `size` if configured, else `$XCURSOR_*`, else defaults.
-pub fn load_cursor_env(size: Option<u32>) -> (String, u32) {
-    let name = std::env::var("XCURSOR_THEME")
-        .ok()
-        .unwrap_or_else(|| "default".into());
+// WMDE: the theme wmde-themes installs; upstream falls back to "default".
+pub const DEFAULT_CURSOR_THEME: &str = "WMDE-cursors";
+
+/// The cursor theme name and size: configured values first, else `$XCURSOR_*`, else defaults.
+pub fn load_cursor_env(theme: Option<&str>, size: Option<u32>) -> (String, u32) {
+    let name = theme
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("XCURSOR_THEME")
+                .ok()
+                .filter(|t| !t.is_empty())
+        })
+        .unwrap_or_else(|| DEFAULT_CURSOR_THEME.into());
     let size = size
         .filter(|s| *s > 0)
         .or_else(|| {
@@ -738,21 +754,27 @@ pub fn load_cursor_env(size: Option<u32>) -> (String, u32) {
     (name, size)
 }
 
-pub fn load_cursor_theme(size: Option<u32>) -> (CursorTheme, u32) {
-    let (name, size) = load_cursor_env(size);
-    (CursorTheme::load(&name), size)
+pub fn load_cursor_theme(theme: Option<&str>, size: Option<u32>) -> (CursorTheme, u32) {
+    let (name, size) = load_cursor_env(theme, size);
+    let theme = CursorTheme::load(&name);
+    // WMDE: a theme that is not installed would put every shape on the built-in arrow.
+    if theme.load_icon("default").is_none() && theme.load_icon("left_ptr").is_none() {
+        warn!(name, "Cursor theme not found, using the system default");
+        return (CursorTheme::load("default"), size);
+    }
+    (theme, size)
 }
 
 impl Default for CursorStateInner {
     fn default() -> CursorStateInner {
-        CursorStateInner::new(None)
+        CursorStateInner::new(None, None)
     }
 }
 
 impl CursorStateInner {
-    /// A cursor state using the configured `size` (see [`load_cursor_env`]).
-    pub fn new(size: Option<u32>) -> CursorStateInner {
-        let (theme, size) = load_cursor_theme(size);
+    /// A cursor state using the configured `theme` and `size` (see [`load_cursor_env`]).
+    pub fn new(theme: Option<&str>, size: Option<u32>) -> CursorStateInner {
+        let (theme, size) = load_cursor_theme(theme, size);
         CursorStateInner {
             current_cursor: None,
 
@@ -831,9 +853,22 @@ pub fn draw_cursor<R>(
         }
 
         let output_scale = scale.x.max(scale.y);
+        // WMDE: an SVG cursor at an unmagnified fractional scale is rasterized at its
+        // exact physical size and drawn 1:1, not at the next integer scale and shrunk.
+        let exact = output_scale.fract() > 1e-6
+            && (buffer_scale - 1.0).abs() < 1e-6
+            && state.get_named_cursor(current_cursor).is_svg();
         let integer_scale = (output_scale * buffer_scale).ceil() as u32;
-        let unmagnified_px = state.size() * (output_scale.ceil() as u32);
-        let size_px = raster_size(state.size() * integer_scale, unmagnified_px);
+        let (unmagnified_px, size_px) = if exact {
+            let px = (state.size() as f64 * output_scale).round() as u32;
+            (px, px)
+        } else {
+            let unmagnified_px = state.size() * (output_scale.ceil() as u32);
+            (
+                unmagnified_px,
+                raster_size(state.size() * integer_scale, unmagnified_px),
+            )
+        };
 
         // Pick the frame to display without rasterizing, so a cache hit avoids
         // any SVG rendering. The `&Cursor` borrow is scoped to this block.
@@ -875,14 +910,28 @@ pub fn draw_cursor<R>(
             entry.unmagnified |= size_px == unmagnified_px;
             (entry.image.clone(), entry.buffer.clone())
         };
-        let actual_scale = (frame.size / state.size()).max(1);
-
-        let hotspot = Point::<i32, BufferCoords>::from((frame.xhot as i32, frame.yhot as i32))
-            .to_logical(
-                actual_scale as i32,
-                Transform::Normal,
-                &Size::from((frame.width as i32, frame.height as i32)),
-            );
+        // WMDE: the exact raster keeps buffer scale 1, so its logical size is set
+        // explicitly and the hotspot is already in physical pixels.
+        let (src, size, hotspot) = if exact {
+            let (w, h) = (frame.width as f64, frame.height as f64);
+            (
+                Some(Rectangle::from_size((w, h).into())),
+                Some(Size::<i32, Logical>::from((
+                    (w / output_scale).round() as i32,
+                    (h / output_scale).round() as i32,
+                ))),
+                Point::<i32, Physical>::from((frame.xhot as i32, frame.yhot as i32)),
+            )
+        } else {
+            let actual_scale = (frame.size / state.size()).max(1);
+            let hotspot = Point::<i32, BufferCoords>::from((frame.xhot as i32, frame.yhot as i32))
+                .to_logical(
+                    actual_scale as i32,
+                    Transform::Normal,
+                    &Size::from((frame.width as i32, frame.height as i32)),
+                );
+            (None, None, hotspot.to_physical_precise_round(scale))
+        };
         state.current_image = Some(frame);
 
         push(
@@ -892,13 +941,13 @@ pub fn draw_cursor<R>(
                     location.to_physical(scale),
                     &pointer_image,
                     None,
-                    None,
-                    None,
+                    src,
+                    size,
                     Kind::Cursor,
                 )
                 .expect("Failed to import cursor bitmap"),
             ),
-            hotspot.to_physical_precise_round(scale),
+            hotspot,
         );
     } else if let CursorImageStatus::Surface(ref wl_surface) = cursor_status {
         draw_surface_cursor(renderer, wl_surface, location, scale, blur_strength, push);

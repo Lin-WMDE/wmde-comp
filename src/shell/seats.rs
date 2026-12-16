@@ -229,7 +229,10 @@ pub fn create_seat(
     userdata.insert_if_missing_threadsafe(SeatMovePendingState::default);
     userdata.insert_if_missing_threadsafe(SeatMenuGrabState::default);
     userdata.insert_if_missing_threadsafe(|| {
-        CursorState::new(CursorStateInner::new(config.cosmic_conf.cursor_size))
+        CursorState::new(CursorStateInner::new(
+            config.cosmic_conf.cursor_theme.as_deref(),
+            config.cosmic_conf.cursor_size,
+        ))
     });
     userdata.insert_if_missing_threadsafe(|| ActiveOutput(Mutex::new(output.clone())));
     userdata.insert_if_missing_threadsafe(|| FocusedOutput(Mutex::new(None)));
