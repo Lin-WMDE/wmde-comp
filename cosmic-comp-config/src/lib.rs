@@ -124,6 +124,9 @@ pub struct CosmicCompConfig {
     pub cursor_shake_to_find: bool,
     /// Cursor size in logical pixels. `None` falls back to `$XCURSOR_SIZE`
     pub cursor_size: Option<u32>,
+    // WMDE: upstream takes the theme only from `$XCURSOR_THEME`.
+    /// Cursor theme name. `None` falls back to `$XCURSOR_THEME`, then to `WMDE-cursors`
+    pub cursor_theme: Option<String>,
     pub activation_policy: ActivationPolicy,
     pub decoration_preference: DecorationPreference,
     // WMDE: a trial, see src/backend/render/backdrop.rs. Upstream has no such field.
@@ -176,6 +179,7 @@ impl Default for CosmicCompConfig {
             cursor_hide: CursorHideConfig::default(),
             cursor_shake_to_find: true,
             cursor_size: None,
+            cursor_theme: None,
             activation_policy: ActivationPolicy::default(),
             decoration_preference: DecorationPreference::default(),
             backdrop_titlebars: false,

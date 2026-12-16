@@ -1065,6 +1065,14 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                     crate::backend::render::cursor::reload_cursors(state);
                 }
             }
+            // WMDE: the cursor theme switches live, like the size.
+            "cursor_theme" => {
+                let new = get_config::<Option<String>>(&config, "cursor_theme");
+                if new != state.common.config.cosmic_conf.cursor_theme {
+                    state.common.config.cosmic_conf.cursor_theme = new;
+                    crate::backend::render::cursor::reload_cursors(state);
+                }
+            }
             "cursor_hide" => {
                 let new = get_config::<CursorHideConfig>(&config, "cursor_hide");
                 if new != state.common.config.cosmic_conf.cursor_hide {
