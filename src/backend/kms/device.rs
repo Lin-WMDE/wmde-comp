@@ -1385,6 +1385,8 @@ pub fn calculate_scale(
                 _ => 2.0,
             }
         }
+        // WMDE: 4K-class desktop monitors scale by size instead of a flat 200%.
+        _ if shorter_res >= 2000 => desktop_hidpi_scale(dpi),
         _ => {
             // likely desktop
             scale_from_dpi(dpi, 120, shorter_res)
@@ -1412,6 +1414,12 @@ pub fn scale_from_dpi(dpi: f64, step_size: u32, shorter_px: u16) -> f64 {
     };
 
     scale.min(max).max(min)
+}
+
+// WMDE: 88 DPI per 100%, rounded down to 25% steps, so common 4K sizes sit mid-step:
+// 32" (138 DPI) gives 1.57 -> 150%, 27" (163 DPI) 1.86 -> 175%, 24" (184 DPI) 2.09 -> 200%.
+fn desktop_hidpi_scale(dpi: f64) -> f64 {
+    ((dpi / 88.0 * 4.0).floor() / 4.0).clamp(1.0, 2.0)
 }
 
 #[cfg(test)]
@@ -1459,8 +1467,15 @@ mod test {
             for &diag_in in &[27.0, 32.0, 38.0] {
                 assert_eq!(scale(iface, diag_in, 1920, 1080), 100);
                 assert_eq!(scale(iface, diag_in, 2560, 1440), 100);
-                assert_eq!(scale(iface, diag_in, 3840, 2160), 200);
             }
+
+            // WMDE: 4K by size in 25% steps
+            assert_eq!(scale(iface, 27.0, 3840, 2160), 175);
+            assert_eq!(scale(iface, 28.0, 3840, 2160), 175);
+            assert_eq!(scale(iface, 31.5, 3840, 2160), 150);
+            assert_eq!(scale(iface, 32.0, 3840, 2160), 150);
+            assert_eq!(scale(iface, 38.0, 3840, 2160), 125);
+            assert_eq!(scale(iface, 27.0, 5120, 2880), 200);
 
             // Smaller sizes 21:9
             for &diag_in in &[26.0, 29.0] {
@@ -1473,15 +1488,18 @@ mod test {
             for &diag_in in &[34.0, 45.0] {
                 assert_eq!(scale(iface, diag_in, 2560, 1080), 100);
                 assert_eq!(scale(iface, diag_in, 3440, 1440), 100);
-                assert_eq!(scale(iface, diag_in, 5120, 2160), 200);
             }
+            assert_eq!(scale(iface, 34.0, 5120, 2160), 175);
+            assert_eq!(scale(iface, 45.0, 5120, 2160), 125);
 
             // Various sizes 32:9
             for &diag_in in &[45.0, 49.0, 57.0] {
                 assert_eq!(scale(iface, diag_in, 3840, 1080), 100);
                 assert_eq!(scale(iface, diag_in, 5120, 1440), 100);
-                assert_eq!(scale(iface, diag_in, 7680, 2160), 200);
             }
+            assert_eq!(scale(iface, 45.0, 7680, 2160), 200);
+            assert_eq!(scale(iface, 49.0, 7680, 2160), 175);
+            assert_eq!(scale(iface, 57.0, 7680, 2160), 150);
         }
 
         // TVs
