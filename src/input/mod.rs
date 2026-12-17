@@ -1104,8 +1104,11 @@ impl State {
                     std::mem::drop(shell);
                 };
 
+                // WMDE: the lock itself decides, not the focus: between the lock and the locker's
+                // first surface, and under the blank lock of `dbus::logind`, the keyboard focus
+                // is `None` rather than a `LockSurface`.
                 if pass_event
-                    && !matches!(current_focus, Some(KeyboardFocusTarget::LockSurface(_)))
+                    && self.common.shell.read().session_lock.is_none()
                     && !shortcuts_inhibited
                 {
                     self.common.xwayland_notify_pointer_button_event(
@@ -2273,10 +2276,11 @@ impl State {
             );
         }
 
+        // WMDE: the lock decides here too, see `InputEvent::PointerButton`.
         if (matches!(result, FilterResult::Forward)
             && !seat.get_keyboard().unwrap().is_grabbed()
             && !shortcuts_inhibited
-            && !matches!(current_focus, Some(KeyboardFocusTarget::LockSurface(_))))
+            && self.common.shell.read().session_lock.is_none())
         // we don't want to accidentally leave any keys pressed
             || key_state == KeyState::Released
         {
