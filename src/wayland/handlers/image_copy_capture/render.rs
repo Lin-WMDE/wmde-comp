@@ -608,7 +608,8 @@ pub fn render_window_to_buffer(
             .collect();
 
         let shell = common.shell.read();
-        let blur_strength = 9; // TODO
+        // WMDE: the strength the screen draws with, see `backend::render::workspace_elements`.
+        let blur_strength = (shell.theme().cosmic().frosted as u8 + 1) as usize;
         let seat = shell.seats.last_active().clone();
         let pointer = seat.get_pointer().unwrap();
         let pointer_loc = pointer.current_location().to_i32_round().as_global();
@@ -833,6 +834,7 @@ pub fn render_cursor_to_buffer(
         dt: &'d mut OutputDamageTracker,
         age: usize,
         additional_damage: Vec<Rectangle<i32, BufferCoords>>,
+        size: Size<i32, BufferCoords>,
         common: &mut Common,
         seat: &Seat<State>,
     ) -> Result<
@@ -850,9 +852,11 @@ pub fn render_cursor_to_buffer(
     {
         let mut elements: Vec<_> = additional_damage
             .into_iter()
+            // WMDE: clipped to the buffer, which is as large as the cursor, not a fixed 64x64.
             .filter_map(|rect| {
-                let logical_rect = rect.to_logical(1, Transform::Normal, &Size::from((64, 64)));
-                logical_rect.intersection(Rectangle::from_size((64, 64).into()))
+                let logical_rect = rect.to_logical(1, Transform::Normal, &size);
+                logical_rect
+                    .intersection(Rectangle::from_size(size.to_logical(1, Transform::Normal)))
             })
             .map(DamageElement::new)
             .map(WindowCaptureElement::from)
@@ -917,6 +921,7 @@ pub fn render_cursor_to_buffer(
                         dt,
                         age,
                         additional_damage,
+                        buffer_size,
                         common,
                         seat,
                     )
@@ -943,6 +948,7 @@ pub fn render_cursor_to_buffer(
                         dt,
                         age,
                         additional_damage,
+                        buffer_size,
                         common,
                         seat,
                     )
