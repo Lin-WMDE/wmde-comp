@@ -303,27 +303,6 @@ impl FloatingLayout {
         self.map_anchored(mapped, None, None, None, Some(anchor))
     }
 
-    /// WMDE: moves `mapped` to the center of `anchor`, the way `map_centered_on` places it,
-    /// keeping its size. Returns whether it moved.
-    pub fn recenter_on(&mut self, mapped: &CosmicMapped, anchor: Rectangle<i32, Local>) -> bool {
-        let Some(geometry) = self.space.element_geometry(mapped).map(RectExt::as_local) else {
-            return false;
-        };
-        let output = self.space.outputs().next().unwrap().clone();
-        let bounds = layer_map_for_output(&output)
-            .non_exclusive_zone()
-            .as_local();
-        let location = centered_on(geometry.size, anchor, bounds);
-        if location == geometry.loc {
-            return false;
-        }
-        // Keeps the global geometry other protocols read in step, and tells an X11 window
-        // where it is now. A Wayland window gets no configure: its size does not change.
-        mapped.set_geometry(Rectangle::new(location, geometry.size).to_global(&output));
-        self.space.relocate_element(mapped, location.as_logical());
-        true
-    }
-
     pub fn map_maximized(
         &mut self,
         mapped: CosmicMapped,
@@ -459,9 +438,6 @@ impl FloatingLayout {
             win_geo.size.h = std::cmp::min(win_geo.size.h, output_geometry.size.h);
         }
 
-        // WMDE: a dialog placed by its anchor keeps the size it was centered with, see
-        // `Shell::keep_modal_dialog_centered`. Any other placement forgets it.
-        let centered_on_anchor = position.is_none() && last_geometry.is_none() && anchor.is_some();
         let position = position
             .or_else(|| last_geometry.map(|g| g.loc))
             .or_else(|| {
@@ -604,7 +580,6 @@ impl FloatingLayout {
         // is the funnel every floating placement goes through, so it is where the truth has to
         // be restated.
         Self::report_snapped(&mapped);
-        *mapped.centered_size.lock().unwrap() = centered_on_anchor.then_some(win_geo.size);
         mapped.set_geometry(Rectangle::new(position, win_geo.size).to_global(&output));
         mapped.configure();
 
