@@ -2282,6 +2282,45 @@ impl Shell {
             })
     }
 
+    /// WMDE: the window `surface` belongs to: mapped, minimized or fullscreen.
+    fn window_for<S>(&self, surface: &S) -> Option<CosmicSurface>
+    where
+        CosmicSurface: PartialEq<S>,
+    {
+        self.mapped()
+            .map(|mapped| mapped.active_window())
+            .chain(
+                self.workspaces
+                    .spaces()
+                    .flat_map(|workspace| workspace.get_fullscreen_surfaces())
+                    .map(|fullscreen| fullscreen.surface.clone()),
+            )
+            .find(|window| window == surface)
+    }
+
+    /// WMDE: the windows whose chain of parents leads to `window`, nearest first. They have no
+    /// panel button of their own (`ToplevelInfoState::family_roots`), so they are minimized
+    /// and restored with it.
+    fn descendants_of(&self, window: &CosmicSurface) -> Vec<CosmicSurface> {
+        let windows = self
+            .mapped()
+            .map(|mapped| mapped.active_window())
+            .collect::<Vec<_>>();
+        // X11 `WM_TRANSIENT_FOR` is not validated and can form a cycle
+        let mut family = vec![window.clone()];
+        let mut next = 0;
+        while let Some(parent) = family.get(next).cloned() {
+            for child in &windows {
+                if !family.contains(child) && parent.is_parent_of(child) {
+                    family.push(child.clone());
+                }
+            }
+            next += 1;
+        }
+        family.remove(0);
+        family
+    }
+
     fn modal_child_for(&self, parent: &CosmicSurface) -> Option<CosmicMapped> {
         // `FloatingLayout::mapped()` iterates top-to-bottom.
         self.mapped()
@@ -4713,9 +4752,22 @@ impl Shell {
         // WMDE: one stop per window family, as in the switcher: a window whose modal dialog is
         // in the order is skipped, focusing it would land on the dialog. Grouped on every press,
         // so the window comes back once the dialog closes.
+        let surface_of = |target: &FocusTarget| match target {
+            FocusTarget::Window(mapped) => mapped.active_window(),
+            FocusTarget::Fullscreen(surface) => surface.clone(),
+        };
+        let windows = order.iter().map(surface_of).collect::<Vec<_>>();
+        // WMDE: a window with a parent in the order that stands for no one is reached through
+        // its parent, as in the switcher (`switcher::collect`).
         let order =
             switcher::layout::modal_families(order.clone(), |t| switcher::dialog_of(self, t))
                 .into_iter()
+                .filter(|(t, behind)| {
+                    !behind.is_empty()
+                        || !windows
+                            .iter()
+                            .any(|parent| parent.is_parent_of(&surface_of(t)))
+                })
                 .map(|(t, _)| t)
                 .collect::<Vec<_>>();
         let n = order.len();
@@ -4733,6 +4785,13 @@ impl Shell {
                 .iter()
                 .position(|t| matches!(t, FocusTarget::Fullscreen(s) if s == surface)),
             _ => None,
+        });
+        // WMDE: a focused window left out of the order sits where its family does.
+        let current_idx = current_idx.or_else(|| {
+            let window = current.as_ref()?.active_window()?;
+            order
+                .iter()
+                .position(|t| self.descendants_of(&surface_of(t)).contains(&window))
         });
 
         // Step one from the current window; if focus isn't a window in the snapshot
@@ -4918,6 +4977,20 @@ impl Shell {
         if self.block_by_modal_child(surface, modal) {
             return;
         }
+        // WMDE: the windows with a parent go with it, as owned windows do in Windows.
+        if let Some(window) = self.window_for(surface) {
+            for child in self.descendants_of(&window) {
+                self.minimize_window::<CosmicSurface>(&child, Some(&window));
+            }
+        }
+        self.minimize_window(surface, None);
+    }
+
+    /// `button_of` is the window whose panel button the animation goes to, if not its own.
+    fn minimize_window<S>(&mut self, surface: &S, button_of: Option<&CosmicSurface>)
+    where
+        CosmicSurface: PartialEq<S>,
+    {
         if let Some((set, mapped)) = self.workspaces.sets.values_mut().find_map(|set| {
             let mapped = set
                 .sticky_layer
@@ -4926,7 +4999,7 @@ impl Shell {
                 .cloned();
             mapped.map(|m| (set, m))
         }) {
-            let to = minimize_rectangle(&set.output, &mapped.active_window());
+            let to = minimize_rectangle(&set.output, button_of.unwrap_or(&mapped.active_window()));
             // WMDE: read the snap before `unmap` takes it, the way `Workspace::minimize` does,
             // so a snapped sticky window comes back into its cell when unminimized.
             let was_snapped = *mapped.floating_tiled.lock().unwrap();
@@ -4952,7 +5025,7 @@ impl Shell {
                 })
             })
         {
-            let to = minimize_rectangle(workspace.output(), &window);
+            let to = minimize_rectangle(workspace.output(), button_of.unwrap_or(&window));
             if let Some(minimized) = workspace.minimize(surface, to) {
                 workspace.minimized_windows.push(minimized);
             }
@@ -4962,6 +5035,30 @@ impl Shell {
     pub fn unminimize_request<S>(
         &mut self,
         surface: &S,
+        seat: &Seat<State>,
+        loop_handle: &LoopHandle<'static, State>,
+    ) where
+        CosmicSurface: PartialEq<S>,
+    {
+        self.unminimize_window(surface, None, seat, loop_handle);
+        // WMDE: the windows with a parent come back with it, also those minimized on their own:
+        // they have no panel button to come back through.
+        if let Some(window) = self.window_for(surface) {
+            for child in self
+                .descendants_of(&window)
+                .into_iter()
+                .filter(CosmicSurface::is_minimized)
+            {
+                self.unminimize_window::<CosmicSurface>(&child, Some(&window), seat, loop_handle);
+            }
+        }
+    }
+
+    /// `button_of` is the window whose panel button the animation starts from, if not its own.
+    fn unminimize_window<S>(
+        &mut self,
+        surface: &S,
+        button_of: Option<&CosmicSurface>,
         seat: &Seat<State>,
         loop_handle: &LoopHandle<'static, State>,
     ) where
@@ -4978,7 +5075,8 @@ impl Shell {
                 unreachable!("None sticky window in WorkspaceSet minimized_windows");
             };
 
-            let from = minimize_rectangle(&set.output, &window.active_window());
+            let from =
+                minimize_rectangle(&set.output, button_of.unwrap_or(&window.active_window()));
             let previous_position =
                 previous.position_relative(set.output.geometry().size.as_logical());
             if window.is_stack() {
@@ -5005,7 +5103,10 @@ impl Shell {
             if window.mapped().is_some_and(|m| m.is_stack()) {
                 window.mapped().unwrap().set_active(surface);
             }
-            let from = minimize_rectangle(workspace.output(), &window.active_window());
+            let from = minimize_rectangle(
+                workspace.output(),
+                button_of.unwrap_or(&window.active_window()),
+            );
             if let Some((surface, restore, _)) = workspace.unminimize(window, from, seat) {
                 toplevel_leave_output(&surface, &workspace.output);
                 toplevel_leave_workspace(&surface, &workspace.handle);

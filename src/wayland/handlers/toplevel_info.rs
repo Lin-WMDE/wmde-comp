@@ -62,6 +62,10 @@ impl Window for CosmicSurface {
     fn user_data(&self) -> &UserDataMap {
         CosmicSurface::user_data(self)
     }
+
+    fn parent_in(&self, windows: &[Self]) -> Option<usize> {
+        CosmicSurface::parent_in(self, windows)
+    }
 }
 
 delegate_toplevel_info!(State, CosmicSurface);
