@@ -105,6 +105,51 @@ impl SnapCell {
         cell
     }
 
+    /// The cell a window snapped to this one keeps after `edges` were dragged and it now
+    /// covers `rect`, or `None` when the resize unsnaps it.
+    ///
+    /// A window stays snapped while it keeps every border of the work area its cell lies on.
+    /// A dragged edge that lay on a border and has been pulled off it unsnaps the window: the
+    /// left half with its bottom edge raised is no longer a snapped window. Otherwise the cell
+    /// takes the new proportions, as [`Self::with_moved_edges`] records them; an edge pushed
+    /// past its border keeps the border's exact fraction.
+    pub fn after_resize(
+        self,
+        edges: ResizeEdge,
+        rect: Rectangle<i32, Local>,
+        work_area: Rectangle<i32, Logical>,
+    ) -> Option<SnapCell> {
+        const EPS: f64 = 1e-9;
+        let area = work_area.as_local();
+        // (edge, lies on a border, the window still reaches that border)
+        let sides = [
+            (ResizeEdge::LEFT, self.x <= EPS, rect.loc.x <= area.loc.x),
+            (
+                ResizeEdge::RIGHT,
+                self.x + self.w >= 1.0 - EPS,
+                rect.loc.x + rect.size.w >= area.loc.x + area.size.w,
+            ),
+            (ResizeEdge::TOP, self.y <= EPS, rect.loc.y <= area.loc.y),
+            (
+                ResizeEdge::BOTTOM,
+                self.y + self.h >= 1.0 - EPS,
+                rect.loc.y + rect.size.h >= area.loc.y + area.size.h,
+            ),
+        ];
+
+        let mut moved = edges;
+        for (edge, on_border, reaches) in sides {
+            if !edges.contains(edge) || !on_border {
+                continue;
+            }
+            if !reaches {
+                return None;
+            }
+            moved.remove(edge);
+        }
+        Some(self.with_moved_edges(moved, rect, work_area))
+    }
+
     /// The [`TiledCorners`] this cell is the same rectangle as, if there is one.
     ///
     /// Halves and quarters already exist as snapped states, so dropping a window on one of
@@ -252,6 +297,85 @@ mod tests {
         AREAS
             .into_iter()
             .map(|(x, y, w, h)| Rectangle::new(Point::from((x, y)), Size::from((w, h))))
+    }
+
+    /// The work area the resize tests run on, and a cell's rectangle on it.
+    fn resize_area() -> Rectangle<i32, Logical> {
+        Rectangle::new(Point::from((0, 40)), Size::from((1920, 1000)))
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Local> {
+        Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+    }
+
+    /// An edge inside the work area moves freely and the window stays snapped with the new
+    /// proportions; the borders keep their exact fractions.
+    #[test]
+    fn an_inner_edge_keeps_the_window_snapped() {
+        let area = resize_area();
+        let left = TiledCorners::Left.as_cell();
+        let cell = left
+            .after_resize(ResizeEdge::RIGHT, rect(0, 40, 768, 1000), area)
+            .expect("still snapped");
+        assert_eq!((cell.x, cell.y, cell.h), (0.0, 0.0, 1.0));
+        assert_eq!(cell.w, 0.4);
+
+        let right = TiledCorners::Right.as_cell();
+        let cell = right
+            .after_resize(ResizeEdge::LEFT, rect(1152, 40, 768, 1000), area)
+            .expect("still snapped");
+        assert_eq!((cell.x, cell.w), (0.6, 0.4));
+        assert_eq!(cell.x + cell.w, 1.0);
+
+        let quarter = TiledCorners::TopLeft.as_cell();
+        let cell = quarter
+            .after_resize(ResizeEdge::BOTTOM, rect(0, 40, 960, 700), area)
+            .expect("still snapped");
+        assert_eq!((cell.y, cell.h), (0.0, 0.7));
+    }
+
+    /// An edge pulled off the border of the work area unsnaps the window, on its own or with
+    /// an inner edge in a corner drag.
+    #[test]
+    fn an_edge_pulled_off_the_border_unsnaps() {
+        let area = resize_area();
+        let left = TiledCorners::Left.as_cell();
+        assert_eq!(
+            left.after_resize(ResizeEdge::BOTTOM, rect(0, 40, 960, 800), area),
+            None
+        );
+        assert_eq!(
+            left.after_resize(ResizeEdge::TOP, rect(0, 240, 960, 800), area),
+            None
+        );
+        assert_eq!(
+            left.after_resize(ResizeEdge::LEFT, rect(100, 40, 860, 1000), area),
+            None
+        );
+        assert_eq!(
+            left.after_resize(ResizeEdge::BOTTOM_RIGHT, rect(0, 40, 768, 800), area),
+            None
+        );
+    }
+
+    /// An edge pushed past its border, or left where it was, keeps the window snapped and the
+    /// cell as it was.
+    #[test]
+    fn an_edge_at_or_past_its_border_keeps_the_cell() {
+        let area = resize_area();
+        let left = TiledCorners::Left.as_cell();
+        assert_eq!(
+            left.after_resize(ResizeEdge::LEFT, rect(-50, 40, 1010, 1000), area),
+            Some(left)
+        );
+        assert_eq!(
+            left.after_resize(ResizeEdge::BOTTOM, rect(0, 40, 960, 1100), area),
+            Some(left)
+        );
+        assert_eq!(
+            left.after_resize(ResizeEdge::BOTTOM, rect(0, 40, 960, 1000), area),
+            Some(left)
+        );
     }
 
     /// A snapped window touches the screen, and it is what lets the corners that touch the

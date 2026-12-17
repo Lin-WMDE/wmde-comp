@@ -63,6 +63,9 @@ const SHAKE_AMPLITUDE: f32 = 10.0;
 pub struct FloatingLayout {
     pub(crate) space: Space<CosmicMapped>,
     last_output_size: Size<i32, Local>,
+    /// WMDE: the work area of the last [`Self::recalculate`]; a change re-places snapped
+    /// windows from their cells.
+    last_work_area: Rectangle<i32, Local>,
     spawn_order: Vec<CosmicMapped>,
     animations: HashMap<CosmicMapped, Animation>,
     hovered_stack: Option<(CosmicMapped, Rectangle<i32, Local>)>,
@@ -220,6 +223,7 @@ impl FloatingLayout {
         let mut layout = Self {
             theme,
             last_output_size: output.geometry().size.as_local(),
+            last_work_area: layer_map_for_output(output).non_exclusive_zone().as_local(),
             appearance,
             ..Default::default()
         };
@@ -1044,6 +1048,19 @@ impl FloatingLayout {
         geo.size.h = min_height.max(geo.size.h).min(max_height);
         geo = geo.intersection(bounding_box).unwrap();
 
+        // WMDE: a snapped window stays snapped by the rule of a resize with the pointer,
+        // `SnapCell::after_resize`, and its cell takes the new proportions.
+        let snapped = *mapped.floating_tiled.lock().unwrap();
+        if let Some(cell) = snapped {
+            let work_area =
+                layer_map_for_output(self.space.outputs().next().unwrap()).non_exclusive_zone();
+            let after = cell.after_resize(edge, geo.as_local(), work_area);
+            *mapped.floating_tiled.lock().unwrap() = after;
+            if after.is_none() {
+                Self::report_snapped(mapped);
+            }
+        }
+
         *mapped.resize_state.lock().unwrap() = Some(ResizeState::Resizing(ResizeData {
             edges: edge,
             initial_window_location: original_geo.loc.as_local(),
@@ -1378,6 +1395,10 @@ impl FloatingLayout {
         let geometry = layer_map_for_output(&output)
             .non_exclusive_zone()
             .as_local();
+        // WMDE: a snapped window follows its cell when the resolution, the scale or the work
+        // area changes, as `set_output` does on a move to another output. Only on a change:
+        // between changes a snapped window keeps the geometry it has.
+        let work_area_changed = self.last_work_area != geometry;
 
         // update elements
         for mapped in self
@@ -1390,8 +1411,11 @@ impl FloatingLayout {
             mapped.set_bounds(geometry.size.as_logical());
             let prev = self.space.element_geometry(&mapped).map(RectExt::as_local);
 
+            let snapped = *mapped.floating_tiled.lock().unwrap();
             let window_geometry = if mapped.is_maximized(true) {
                 geometry
+            } else if work_area_changed && let Some(cell) = snapped {
+                cell.relative_geometry(geometry.as_logical(), self.gaps())
             } else {
                 prev.map(|mut rect| {
                     if let Some(old_size) = old_output_size {
@@ -1423,6 +1447,7 @@ impl FloatingLayout {
         }
 
         self.last_output_size = output_size;
+        self.last_work_area = geometry;
         self.refresh();
     }
 
