@@ -162,6 +162,9 @@ pub struct SurfaceThreadState {
     egui: EguiState,
 
     last_sequence: Option<u32>,
+    /// WMDE: redraws that failed in a row. While the renderer keeps failing (a GPU reset) the
+    /// redraw is retried every frame, and only the first failure of a run is logged as a warning.
+    failed_redraws: u64,
     /// Tracy frame that goes from vblank to vblank.
     vblank_frame: Option<tracy_client::Frame>,
     /// Frame name for the VBlank frame.
@@ -572,6 +575,7 @@ fn surface_thread(
         egui,
 
         last_sequence: None,
+        failed_redraws: 0,
         vblank_frame: None,
         vblank_frame_name,
         time_since_presentation_plot_name,
@@ -974,10 +978,28 @@ impl SurfaceThreadState {
         let token = self
             .loop_handle
             .insert_source(timer, move |_time, _, state| {
-                if let Err(err) = state.redraw(estimated_presentation) {
-                    let name = state.output.name();
-                    warn!(?name, "Failed to submit rendering: {:?}", err);
-                    state.queue_redraw(true);
+                match state.redraw(estimated_presentation) {
+                    Ok(()) => {
+                        if state.failed_redraws > 0 {
+                            let name = state.output.name();
+                            info!(
+                                ?name,
+                                "Rendering recovered after {} failed attempts",
+                                state.failed_redraws
+                            );
+                            state.failed_redraws = 0;
+                        }
+                    }
+                    Err(err) => {
+                        let name = state.output.name();
+                        if state.failed_redraws == 0 {
+                            warn!(?name, "Failed to submit rendering: {:?}", err);
+                        } else {
+                            trace!(?name, "Failed to submit rendering: {:?}", err);
+                        }
+                        state.failed_redraws += 1;
+                        state.queue_redraw(true);
+                    }
                 }
                 TimeoutAction::Drop
             })
