@@ -441,9 +441,10 @@ impl<P: Program + Send + 'static> IcedElement<P> {
 
 impl<P: Program + Send + 'static + Clone> IcedElement<P> {
     pub fn deep_clone(&self) -> Self {
-        let internal = self.0.lock().unwrap();
+        let mut internal = self.0.lock().unwrap();
+        // WMDE: on the guard already held; `force_update` would lock the same mutex again.
         if !internal.state.is_queue_empty() {
-            self.force_update();
+            internal.update(true);
         }
         IcedElement(Arc::new(Mutex::new(internal.clone())))
     }
