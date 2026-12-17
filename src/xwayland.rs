@@ -80,8 +80,9 @@ pub struct XWaylandState {
 }
 
 /// WMDE: what X11 programs read from XSETTINGS besides the scale - the GTK theme, the icon
-/// theme, the interface font, the title bar buttons and the cursor. The GTK values come from
-/// `cosmic_theme::gtk_desktop`, the module the settings daemon writes GSettings from.
+/// theme, the interface font, the title bar buttons, the cursor and the scroll bars. The GTK
+/// values come from `cosmic_theme::gtk_desktop`, the module the settings daemon writes
+/// GSettings from.
 #[derive(Debug, Clone, PartialEq)]
 struct ThemeXSettings {
     /// `None` when neither the WMDE GTK theme nor adw-gtk3 is installed; the key is then not
@@ -96,7 +97,7 @@ struct ThemeXSettings {
 
 impl ThemeXSettings {
     fn settings(&self) -> Vec<(String, smithay::xwayland::xwm::settings::Value)> {
-        let mut settings = Vec::with_capacity(6);
+        let mut settings = Vec::with_capacity(7);
         if let Some(gtk_theme) = self.gtk_theme {
             settings.push(("Net/ThemeName".into(), gtk_theme.to_string().into()));
         }
@@ -113,6 +114,8 @@ impl ThemeXSettings {
                 self.cursor_theme.clone().into(),
             ),
             ("Gtk/CursorThemeSize".into(), self.cursor_size.into()),
+            // Scroll bars always shown, as in libcosmic, rather than GTK's overlay ones.
+            ("Gtk/OverlayScrolling".into(), 0_i32.into()),
         ]);
         settings
     }
