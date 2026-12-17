@@ -53,6 +53,9 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
             cosmic::icon_theme::set_default(state.common.theme.cosmic().icon_theme.clone());
             state.common.update_xwayland_settings();
         }
+
+        // WMDE: X11 programs follow the mode, the icon theme and the font through XSETTINGS.
+        state.common.update_xwayland_theme_settings();
     }) {
         tracing::error!("{e}");
     };

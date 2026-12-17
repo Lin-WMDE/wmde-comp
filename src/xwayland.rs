@@ -17,6 +17,7 @@ use crate::{
     utils::prelude::*,
     wayland::handlers::xdg_activation::ActivationContext,
 };
+use cosmic::cosmic_theme::gtk_desktop;
 use cosmic_comp_config::{EavesdroppingKeyboardMode, XwaylandDescaling};
 use smithay::{
     backend::{
@@ -73,6 +74,48 @@ pub struct XWaylandState {
     pub clipboard_selection_dirty: Option<Vec<String>>,
     pub primary_selection_dirty: Option<Vec<String>>,
     pub xrdb_thread: Sender<(String, u32)>,
+    /// WMDE: the theme and cursor keys last published to XSETTINGS, see
+    /// `Common::update_xwayland_theme_settings`.
+    theme_xsettings: Option<ThemeXSettings>,
+}
+
+/// WMDE: what X11 programs read from XSETTINGS besides the scale - the GTK theme, the icon
+/// theme, the interface font, the title bar buttons and the cursor. The GTK values come from
+/// `cosmic_theme::gtk_desktop`, the module the settings daemon writes GSettings from.
+#[derive(Debug, Clone, PartialEq)]
+struct ThemeXSettings {
+    /// `None` when neither the WMDE GTK theme nor adw-gtk3 is installed; the key is then not
+    /// published, as the daemon leaves `gtk-theme` alone.
+    gtk_theme: Option<&'static str>,
+    icon_theme: String,
+    font_name: String,
+    decoration_layout: &'static str,
+    cursor_theme: String,
+    cursor_size: i32,
+}
+
+impl ThemeXSettings {
+    fn settings(&self) -> Vec<(String, smithay::xwayland::xwm::settings::Value)> {
+        let mut settings = Vec::with_capacity(6);
+        if let Some(gtk_theme) = self.gtk_theme {
+            settings.push(("Net/ThemeName".into(), gtk_theme.to_string().into()));
+        }
+        settings.extend([
+            ("Net/IconThemeName".into(), self.icon_theme.clone().into()),
+            ("Gtk/FontName".into(), self.font_name.clone().into()),
+            (
+                "Gtk/DecorationLayout".into(),
+                self.decoration_layout.to_string().into(),
+            ),
+            // GTK on X11 reads the cursor theme from here.
+            (
+                "Gtk/CursorThemeName".into(),
+                self.cursor_theme.clone().into(),
+            ),
+            ("Gtk/CursorThemeSize".into(), self.cursor_size.into()),
+        ]);
+        settings
+    }
 }
 
 fn xrdb_thread(rx: Receiver<(String, u32)>, display: u32) {
@@ -156,6 +199,7 @@ impl State {
                         clipboard_selection_dirty: None,
                         primary_selection_dirty: None,
                         xrdb_thread: tx,
+                        theme_xsettings: None,
                     });
 
                     let wm = match X11Wm::start_wm(
@@ -700,12 +744,9 @@ impl Common {
                                 "Gdk/WindowScalingFactor".into(),
                                 (new_scale.floor() as i32).into(),
                             ),
-                            (
-                                "Gtk/CursorThemeSize".into(),
-                                ((new_scale * cursor_size as f64).round() as i32).into(),
-                            ),
-                            // WMDE: GTK on X11 reads the cursor theme from here.
-                            ("Gtk/CursorThemeName".into(), cursor_theme.clone().into()),
+                            // WMDE: the cursor keys go with the theme keys, in
+                            // `update_xwayland_theme_settings` below, so that a new cursor
+                            // theme reaches X11 programs without a change of scale.
                             ("Xft/Antialias".into(), 1_i32.into()),
                             ("Xft/Hinting".into(), 1_i32.into()),
                             ("Xft/HintStyle".into(), "hintslight".to_string().into()),
@@ -767,6 +808,53 @@ impl Common {
                 self.xwayland_scale = Some(new_scale);
             }
         }
+
+        self.update_xwayland_theme_settings();
+    }
+
+    /// WMDE: publish the theme and cursor keys of XSETTINGS (`ThemeXSettings`), only when one
+    /// of them changed. Its own `set_xsettings` call, apart from the scale keys of
+    /// [`Self::update_xwayland_settings`]: smithay keeps every key it was given and replaces
+    /// keys by name, so neither call drops the other's keys. Called on every
+    /// `update_xwayland_settings`, on a theme or mode change and on a change of the toolkit
+    /// config's title bar buttons.
+    pub fn update_xwayland_theme_settings(&mut self) {
+        let scale = self.xwayland_scale.unwrap_or(1.);
+        let (cursor_theme, cursor_size) = load_cursor_env(
+            self.config.cosmic_conf.cursor_theme.as_deref(),
+            self.config.cosmic_conf.cursor_size,
+        );
+        let theme = self.theme.cosmic();
+        let (show_maximize, show_minimize) = {
+            let tk = cosmic::config::COSMIC_TK.read().unwrap();
+            (tk.show_maximize, tk.show_minimize)
+        };
+        let wanted = ThemeXSettings {
+            gtk_theme: gtk_desktop::installed_gtk_theme(
+                theme.is_dark,
+                &gtk_desktop::gtk_theme_dirs(),
+            ),
+            icon_theme: theme.icon_theme.clone(),
+            font_name: gtk_desktop::gtk_font_name(&theme.font.family),
+            decoration_layout: gtk_desktop::gtk_button_layout(show_maximize, show_minimize),
+            cursor_theme,
+            cursor_size: (scale * cursor_size as f64).round() as i32,
+        };
+
+        let Some(xwayland) = self.xwayland_state.as_mut() else {
+            return;
+        };
+        let Some(xwm) = xwayland.xwm.as_mut() else {
+            return;
+        };
+        if xwayland.theme_xsettings.as_ref() == Some(&wanted) {
+            return;
+        }
+        if let Err(err) = xwm.set_xsettings(wanted.settings().into_iter()) {
+            warn!(wm_id = ?xwm.id(), ?err, "Failed to update the theme keys of XSETTINGS.");
+            return;
+        }
+        xwayland.theme_xsettings = Some(wanted);
     }
 
     pub fn update_xwayland_primary_output(&mut self) {
