@@ -1,5 +1,6 @@
 use std::{
     borrow::{Borrow, BorrowMut},
+    collections::HashMap,
     sync::{LazyLock, Mutex},
 };
 
@@ -117,6 +118,9 @@ impl BlurShaders {
 
 type BlurTexture<T> = Mutex<Option<T>>;
 
+/// WMDE: a surface's blur states, keyed by the bits of the output scale they render at.
+type SurfaceBlurStates = Mutex<HashMap<u64, BlurState>>;
+
 #[derive(Debug)]
 pub struct BlurState {
     pub id: Id,
@@ -194,13 +198,17 @@ impl BlurElement {
             return Ok(None);
         };
 
-        let state = states
+        // WMDE: one state per output scale. The state's source size is in buffer pixels at the
+        // output's scale, so a surface on two outputs with different scales sharing one state
+        // would mark it dirty on every render of either and re-blur every frame.
+        let states_by_scale = states
             .data_map
-            .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
+            .get_or_insert_threadsafe::<SurfaceBlurStates, _>(Default::default);
+        let mut states_by_scale = states_by_scale.lock().unwrap();
 
         Self::internal(
             renderer,
-            &mut state.lock().unwrap(),
+            states_by_scale.entry(output_scale.to_bits()).or_default(),
             geometry,
             region,
             output_scale,
