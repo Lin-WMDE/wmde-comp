@@ -2,7 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::shared_edge;
+use super::{
+    super::{FloatingLayout, tile_layouts::TileCell},
+    shared_edge,
+};
 use crate::{
     backend::render::cursor::CursorState,
     shell::{
@@ -75,6 +78,8 @@ pub struct ResizeSurfaceGrab {
     initial_window_location: Point<i32, Local>,
     initial_window_size: Size<i32, Logical>,
     last_window_size: Size<i32, Logical>,
+    // WMDE: where a one-window resize last placed the window, for `settle_snap`.
+    last_window_location: Point<i32, Local>,
     release: ReleaseMode,
     // WMDE: the snapped windows that move with the dragged edge, see `shared_edge`.
     group: Option<SharedEdgeGrab>,
@@ -224,9 +229,9 @@ impl ResizeSurfaceGrab {
         new_window_height = new_window_height.max(min_height).min(max_height);
 
         self.last_window_size = (new_window_width, new_window_height).into();
+        self.last_window_location = self.initial_window_location + location_diff.to_i32_round();
 
-        let win_loc =
-            (self.initial_window_location + location_diff.to_i32_round()).to_global(&self.output);
+        let win_loc = self.last_window_location.to_global(&self.output);
         self.window.set_resizing(true);
         self.window
             .set_geometry(Rectangle::new(win_loc, self.last_window_size.as_global()));
@@ -290,11 +295,14 @@ impl ResizeSurfaceGrab {
     /// keeps its new proportions in its cell, so they survive an output change and the next
     /// drag of the same line finds it again. Runs before anything else in [`Self::ungrab`]:
     /// a member left `Resizing` would refuse every later resize.
-    fn finish_group(&mut self) {
-        let Some(group) = self.group.take() else {
-            return;
-        };
+    ///
+    /// Returns the rectangle the grabbed window ended with when it is settled by
+    /// [`Self::settle_snap`] like the members, and `None` for a one-window resize, a grabbed
+    /// window that left the group, or a work area that changed during the drag.
+    fn finish_group(&mut self) -> Option<Option<Rectangle<i32, Local>>> {
+        let group = self.group.take()?;
         let work_area = layer_map_for_output(&self.output).non_exclusive_zone();
+        let mut grabbed = None;
 
         for member in group.members.into_iter().filter(|m| m.active) {
             if !member.window.alive() {
@@ -311,6 +319,9 @@ impl ResizeSurfaceGrab {
             }
             // The grabbed window is settled by the rest of `ungrab`, as in a resize of its own.
             if member.window == self.window {
+                if work_area == group.work_area {
+                    grabbed = Some(member.last);
+                }
                 continue;
             }
             member.window.set_resizing(false);
@@ -319,6 +330,22 @@ impl ResizeSurfaceGrab {
             if let Some(ResizeState::Resizing(resize_data)) = *resize_state {
                 *resize_state = Some(ResizeState::WaitingForCommit(resize_data));
             }
+        }
+        Some(grabbed)
+    }
+
+    /// WMDE: whether the grabbed window is still snapped once the drag ends.
+    ///
+    /// `before` is its cell at the start of [`Self::ungrab`], before [`Self::finish_group`]
+    /// moved it, and `rect` the rectangle it ended with. [`TileCell::after_resize`] decides:
+    /// the cell takes the new proportions, or the window is unsnapped and reported so, and its
+    /// corners round again.
+    fn settle_snap(&self, before: TileCell, rect: Rectangle<i32, Local>) {
+        let work_area = layer_map_for_output(&self.output).non_exclusive_zone();
+        let after = before.after_resize(self.edges, rect, work_area);
+        *self.window.floating_tiled.lock().unwrap() = after;
+        if after.is_none() {
+            FloatingLayout::report_snapped(&self.window);
         }
     }
 
@@ -744,6 +771,7 @@ impl ResizeSurfaceGrab {
             initial_window_location,
             initial_window_size,
             last_window_size: initial_window_size,
+            last_window_location: initial_window_location,
             release,
             edge_snap_threshold,
             group: None,
@@ -842,9 +870,21 @@ impl ResizeSurfaceGrab {
     }
 
     fn ungrab(&mut self) {
+        // WMDE: the cell before the members are settled, see `settle_snap`.
+        let snapped_before = if is_snapped(&self.window) {
+            *self.window.floating_tiled.lock().unwrap()
+        } else {
+            None
+        };
         // WMDE: the members first - the grabbed window may be dead, and then the rest returns
         // early.
-        self.finish_group();
+        let grabbed_rect = match self.finish_group() {
+            None => Some(Rectangle::new(
+                self.last_window_location,
+                self.last_window_size.as_local(),
+            )),
+            Some(rect) => rect,
+        };
 
         // No more buttons are pressed, release the grab.
         self.seat
@@ -857,6 +897,13 @@ impl ResizeSurfaceGrab {
         // If toplevel is dead, we can't resize it, so we return early.
         if !self.window.alive() {
             return;
+        }
+
+        // WMDE: before the configure below, so the new tiled state goes out with it.
+        if let (Some(before), Some(rect)) = (snapped_before, grabbed_rect)
+            && is_snapped(&self.window)
+        {
+            self.settle_snap(before, rect);
         }
 
         self.window.set_resizing(false);
