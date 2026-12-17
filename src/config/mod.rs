@@ -216,6 +216,9 @@ impl Config {
                     &state.common.xdg_activation_state,
                     &mut workspace_guard,
                 );
+                drop(workspace_guard);
+                // WMDE: the title bar buttons of X11 programs, `Gtk/DecorationLayout`.
+                state.common.update_xwayland_theme_settings();
             }
 
             let config = CosmicTk::get_entry(&tk_config).unwrap_or_else(|(errs, c)| {
