@@ -35,10 +35,11 @@ use std::collections::HashMap;
 ///
 /// Two ordering rules this rests on. The shell lock must be released first - `ResizeForkGrab`
 /// takes `shell.write()` from its `unset`, and unsetting under a guard would deadlock the
-/// compositor. And `shell.session_lock` must already be set, because unsetting a pointer grab
-/// restores the focus the pointer would have had without the grab - the one the last motion
-/// computed, which predates the lock - so the recomputation below has to see the lock to send
-/// the pointer anywhere but back onto that window.
+/// compositor. And `shell.session_lock` must already be set, because the pointer focus is
+/// recomputed against it before the grab goes: smithay's `PointerHandle::unset_grab` always
+/// restores the pointer's pending focus and sends that target `wl_pointer.enter`, and the
+/// pending focus is whatever the last motion put under the pointer - the window from before
+/// the lock, unless a motion carrying the lock-aware target reaches the grab first.
 pub fn cancel_grabs(state: &mut State) {
     // WMDE: the window switcher closes without switching; it is not drawn under a lock, and
     // letting go of Alt there must not switch windows behind the lock.
@@ -70,31 +71,33 @@ pub fn cancel_grabs(state: &mut State) {
         let Some(pointer) = seat.get_pointer() else {
             continue;
         };
-        if pointer.is_grabbed() {
-            pointer.unset_grab(state, serial, time);
-        }
 
-        // Either way - grab unset just now, or none to begin with - the pointer is left on
-        // whatever the last motion put under it, which predates the lock. Recompute it against
-        // the lock: the same thing `update_pointer_focus` does from `Common::refresh_focus`,
-        // only without waiting for its next tick, so a click arriving before that tick cannot
-        // reach the window underneath.
+        // The pointer is left on whatever the last motion put under it, which predates the
+        // lock. Recompute it against the lock: the same thing `update_pointer_focus` does from
+        // `Common::refresh_focus`, only without waiting for its next tick, so a click arriving
+        // before that tick cannot reach the window underneath.
         let output = seat.active_output();
         let under = {
             let shell = state.common.shell.read();
             State::surface_under(pointer.current_location().as_global(), &output, &shell)
                 .map(|(target, pos)| (target, pos.as_logical()))
         };
+        let motion = MotionEvent {
+            location: pointer.current_location(),
+            serial,
+            time,
+        };
+
+        if pointer.is_grabbed() {
+            // `PointerHandle::motion` stores `under` as the pending focus before it hands the
+            // event to the grab, so the `unset_grab` below restores the focus to `under` and
+            // the pre-lock window gets no `wl_pointer.enter`. Every grab of ours ignores the
+            // focus it is handed, and at an unchanged location none of them moves anything.
+            pointer.motion(state, under.clone(), &motion);
+            pointer.unset_grab(state, serial, time);
+        }
         if pointer.current_focus().as_ref() != under.as_ref().map(|(target, _)| target) {
-            pointer.motion(
-                state,
-                under,
-                &MotionEvent {
-                    location: pointer.current_location(),
-                    serial,
-                    time,
-                },
-            );
+            pointer.motion(state, under, &motion);
         }
 
         // Keyboard focus needs the same and gets it from nowhere else here: unsetting a grab
