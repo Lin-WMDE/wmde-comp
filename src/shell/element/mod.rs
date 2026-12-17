@@ -107,6 +107,10 @@ pub struct CosmicMapped {
     pub(super) resize_state: Arc<Mutex<Option<ResizeState>>>,
     pub last_geometry: Arc<Mutex<Option<Rectangle<i32, Local>>>>,
     pub moved_since_mapped: Arc<AtomicBool>,
+    /// WMDE: the size a modal dialog had when it was placed centered on its parent
+    /// (`FloatingLayout::map_centered_on`). While it is set, a change of the dialog's own size
+    /// centers it on the parent again, see `Shell::keep_modal_dialog_centered`.
+    pub centered_size: Arc<Mutex<Option<Size<i32, Local>>>>,
     /// WMDE: the cell this window is snapped into, if it is.
     ///
     /// Was `Option<TiledCorners>`, which could only describe the eight halves and quarters -
@@ -130,6 +134,7 @@ impl fmt::Debug for CosmicMapped {
             .field("resize_state", &self.resize_state)
             .field("last_geometry", &self.last_geometry)
             .field("moved_since_mapped", &self.moved_since_mapped)
+            .field("centered_size", &self.centered_size)
             .field("floating_tiled", &self.floating_tiled)
             .finish()
     }
@@ -1112,6 +1117,7 @@ impl From<CosmicWindow> for CosmicMapped {
             resize_state: Arc::new(Mutex::new(None)),
             last_geometry: Arc::new(Mutex::new(None)),
             moved_since_mapped: Arc::new(AtomicBool::new(false)),
+            centered_size: Arc::new(Mutex::new(None)),
             floating_tiled: Arc::new(Mutex::new(None)),
             previous_layer: Arc::new(Mutex::new(None)),
             #[cfg(feature = "debug")]
@@ -1129,6 +1135,7 @@ impl From<CosmicStack> for CosmicMapped {
             resize_state: Arc::new(Mutex::new(None)),
             last_geometry: Arc::new(Mutex::new(None)),
             moved_since_mapped: Arc::new(AtomicBool::new(false)),
+            centered_size: Arc::new(Mutex::new(None)),
             floating_tiled: Arc::new(Mutex::new(None)),
             previous_layer: Arc::new(Mutex::new(None)),
             #[cfg(feature = "debug")]
