@@ -2406,50 +2406,6 @@ impl Shell {
         self.deepest_modal_child_for(&target.active_window()?)
     }
 
-    /// WMDE: a modal dialog placed centered on its parent stays centered there when it changes
-    /// its own size, until the user moves or resizes it (`moved_since_mapped`). Runs on every
-    /// commit and does nothing while the size is the one the dialog was last centered with.
-    pub fn keep_modal_dialog_centered(&mut self, mapped: &CosmicMapped) {
-        let size = mapped.geometry().size.as_local();
-        {
-            let mut centered = mapped.centered_size.lock().unwrap();
-            if centered.is_none_or(|centered| centered == size) {
-                return;
-            }
-            if mapped.moved_since_mapped.load(Ordering::SeqCst) {
-                *centered = None;
-                return;
-            }
-            *centered = Some(size);
-        }
-
-        let Some(parent) = self.parent_of(&mapped.active_window()) else {
-            return;
-        };
-        let Some(workspace_handle) = self.space_for(mapped).map(|workspace| workspace.handle)
-        else {
-            return;
-        };
-        // A parent moved to another workspace leaves nothing to center on here.
-        let parent_workspace = parent
-            .wl_surface()
-            .and_then(|surface| self.workspace_for_surface(&surface))
-            .map(|(handle, _)| handle);
-        if parent_workspace != Some(workspace_handle) {
-            return;
-        }
-        let Some(anchor) = self.focused_geometry(&parent) else {
-            return;
-        };
-        let Some(workspace) = self.space_for_mut(mapped) else {
-            return;
-        };
-        let anchor = anchor.to_local(&workspace.output);
-        if workspace.floating_layer.recenter_on(mapped, anchor) {
-            self.update_reactive_popups(mapped);
-        }
-    }
-
     pub fn is_surface_mapped<S>(&self, surface: &S) -> bool
     where
         CosmicSurface: PartialEq<S>,

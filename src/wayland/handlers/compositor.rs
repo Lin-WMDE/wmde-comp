@@ -352,7 +352,6 @@ impl CompositorHandler for State {
                     element.clone(),
                     &mut shell,
                 );
-                shell.keep_modal_dialog_centered(&element);
             }
         }
 
