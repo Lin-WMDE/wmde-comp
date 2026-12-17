@@ -1051,6 +1051,24 @@ impl CosmicSurface {
         }
     }
 
+    /// The index in `windows` of this window's parent (`is_parent_of`), if it is among them.
+    pub fn parent_in(&self, windows: &[CosmicSurface]) -> Option<usize> {
+        match self.0.underlying_surface() {
+            WindowSurface::Wayland(toplevel) => {
+                let parent = toplevel.parent()?;
+                windows.iter().position(|window| *window == parent)
+            }
+            WindowSurface::X11(surface) => {
+                let parent_id = surface.is_transient_for()?;
+                windows.iter().position(|window| {
+                    window
+                        .x11_surface()
+                        .is_some_and(|parent| parent.window_id() == parent_id)
+                })
+            }
+        }
+    }
+
     pub fn is_parent_of(&self, child: &CosmicSurface) -> bool {
         match child.0.underlying_surface() {
             WindowSurface::Wayland(toplevel) => {

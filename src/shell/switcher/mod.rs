@@ -304,7 +304,9 @@ fn add(entries: &mut Vec<FocusTarget>, target: FocusTarget) {
 
 /// The windows of the active workspace of `output` and its sticky windows: most recently used
 /// first, then the ones never focused, then the minimized ones. Each comes with the windows its
-/// cell stands for, those whose modal dialog it is.
+/// cell stands for, those whose modal dialog it is. A window with a parent in the list that
+/// stands for no one gets no cell: it is reached through its parent's, as it has no panel
+/// button of its own either.
 fn collect(
     shell: &Shell,
     seat: &Seat<State>,
@@ -349,7 +351,14 @@ fn collect(
     if include_minimized {
         open.extend(minimized);
     }
+    let windows = open.iter().map(surface_of).collect::<Vec<_>>();
     group(shell, open)
+        .into_iter()
+        .filter(|(head, behind)| {
+            let head = surface_of(head);
+            !behind.is_empty() || !windows.iter().any(|parent| parent.is_parent_of(&head))
+        })
+        .collect()
 }
 
 impl Session {
@@ -752,6 +761,21 @@ impl State {
                 }
                 _ => false,
             };
+            // WMDE: a focused window without a cell of its own (`collect`) is shown by the cell
+            // of its family, and that cell then holds the focus.
+            let first_focused = first_focused
+                || focused
+                    .as_ref()
+                    .and_then(KeyboardFocusTarget::active_window)
+                    .is_some_and(|window| {
+                        entries
+                            .first()
+                            .into_iter()
+                            .chain(families.first().into_iter().flatten())
+                            .any(|member| {
+                                shell.descendants_of(&surface_of(member)).contains(&window)
+                            })
+                    });
             let selected = match (forward, first_focused) {
                 (true, true) if entries.len() > 1 => 1,
                 (true, _) => 0,

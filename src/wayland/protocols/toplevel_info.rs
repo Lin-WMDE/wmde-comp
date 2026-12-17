@@ -43,6 +43,10 @@ pub trait Window: IsAlive + Clone + PartialEq + Send {
     fn is_resizing(&self) -> bool;
     fn global_geometry(&self) -> Option<Rectangle<i32, Global>>;
     fn user_data(&self) -> &UserDataMap;
+    /// WMDE: the index in `windows` of this window's parent, if it is among them.
+    fn parent_in(&self, windows: &[Self]) -> Option<usize>
+    where
+        Self: Sized;
 }
 
 #[derive(Debug)]
@@ -70,6 +74,11 @@ pub struct ToplevelInfoGlobalData {
 #[derive(Default)]
 pub(super) struct ToplevelStateInner {
     foreign_handle: Option<ForeignToplevelHandle>,
+    /// WMDE: whether the window is announced to clients, see `ToplevelInfoState::family_roots`.
+    listed: bool,
+    /// WMDE: the `Activated` state clients are told: the window's own, or that of a window of
+    /// its family that is not listed.
+    activated: bool,
     instances: Vec<(Weak<ZcosmicToplevelInfoV1>, ZcosmicToplevelHandleV1)>,
     outputs: Vec<Output>,
     workspaces: Vec<WorkspaceHandle>,
@@ -78,13 +87,6 @@ pub(super) struct ToplevelStateInner {
 pub(super) type ToplevelState = Mutex<ToplevelStateInner>;
 
 impl ToplevelStateInner {
-    fn from_foreign(foreign_handle: ForeignToplevelHandle) -> Mutex<Self> {
-        Mutex::new(ToplevelStateInner {
-            foreign_handle: Some(foreign_handle),
-            ..Default::default()
-        })
-    }
-
     pub fn foreign_handle(&self) -> Option<&ForeignToplevelHandle> {
         self.foreign_handle.as_ref()
     }
@@ -338,24 +340,138 @@ where
     }
 
     pub fn new_toplevel(&mut self, toplevel: &W, workspace_state: &WorkspaceState<D>) {
-        let toplevel_handle = self
-            .foreign_toplevel_list
-            .new_toplevel::<D>(toplevel.title(), toplevel.app_id());
+        toplevel
+            .user_data()
+            .insert_if_missing(ToplevelState::default);
+        self.toplevels.push(toplevel.clone());
+        self.dirty = true;
 
-        if let Some(toplevel_state) = toplevel.user_data().get::<ToplevelState>() {
-            let mut toplevel_state = toplevel_state.lock().unwrap();
-            toplevel_state.foreign_handle = Some(toplevel_handle);
-        } else {
-            toplevel
-                .user_data()
-                .insert_if_missing(move || ToplevelStateInner::from_foreign(toplevel_handle));
+        // WMDE: a window with a parent is never announced, not even for a moment.
+        if self.family_roots().last().is_some_and(Option::is_some) {
+            return;
         }
-
+        self.announce(toplevel);
         for instance in &self.instances {
             send_toplevel_to_client::<D, W>(&self.dh, workspace_state, instance, toplevel);
         }
-        self.toplevels.push(toplevel.clone());
-        self.dirty = true;
+    }
+
+    /// WMDE: for each window, the root of its family if the window has a parent among the
+    /// registered windows; `None` for a window without one. A window with a root is not
+    /// announced to clients: like an owned window in Windows, it gets no taskbar button of its
+    /// own and is reached through its root. A chain of parents that runs in a cycle (X11
+    /// `WM_TRANSIENT_FOR` is not validated) has no root, and its windows stay announced.
+    fn family_roots(&self) -> Vec<Option<usize>> {
+        let parents = self
+            .toplevels
+            .iter()
+            .map(|child| {
+                child
+                    .alive()
+                    .then(|| child.parent_in(&self.toplevels))
+                    .flatten()
+                    .filter(|&parent| self.toplevels[parent].alive())
+            })
+            .collect::<Vec<_>>();
+        family_roots(&parents)
+    }
+
+    /// WMDE: announces a registered window to clients.
+    fn announce(&mut self, window: &W) {
+        let handle = self
+            .foreign_toplevel_list
+            .new_toplevel::<D>(window.title(), window.app_id());
+        let mut state = window
+            .user_data()
+            .get::<ToplevelState>()
+            .unwrap()
+            .lock()
+            .unwrap();
+        state.foreign_handle = Some(handle);
+        state.listed = true;
+        state.activated = window.is_activated();
+    }
+
+    /// WMDE: withdraws an announced window from clients, the way `remove_toplevel` does, and
+    /// keeps it registered.
+    fn withdraw(&mut self, window: &W) {
+        let mut state = window
+            .user_data()
+            .get::<ToplevelState>()
+            .unwrap()
+            .lock()
+            .unwrap();
+        for (_info, handle) in &state.instances {
+            // don't send events to stopped instances
+            if handle.version() < zcosmic_toplevel_info_v1::REQ_GET_COSMIC_TOPLEVEL_SINCE
+                && self
+                    .instances
+                    .iter()
+                    .any(|i| i.id().same_client_as(&handle.id()))
+            {
+                handle.closed();
+            }
+        }
+        state.instances.clear();
+        if let Some(handle) = state.foreign_handle.take() {
+            self.foreign_toplevel_list.remove_toplevel(&handle);
+        }
+        state.listed = false;
+    }
+
+    /// WMDE: announces and withdraws windows as they lose and gain a parent, and gives each
+    /// announced window the `Activated` state of its family. Returns whether anything changed.
+    fn sync_families(&mut self) -> bool {
+        let roots = self.family_roots();
+        let changes = self
+            .toplevels
+            .iter()
+            .zip(&roots)
+            .enumerate()
+            .filter(|(_, (window, root))| {
+                window.alive()
+                    && window
+                        .user_data()
+                        .get::<ToplevelState>()
+                        .unwrap()
+                        .lock()
+                        .unwrap()
+                        .listed
+                        != root.is_none()
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for &index in &changes {
+            let window = self.toplevels[index].clone();
+            if roots[index].is_none() {
+                self.announce(&window);
+            } else {
+                self.withdraw(&window);
+            }
+        }
+
+        let mut activated = self
+            .toplevels
+            .iter()
+            .map(|window| window.alive() && window.is_activated())
+            .collect::<Vec<_>>();
+        for (index, root) in roots.iter().enumerate() {
+            if let Some(root) = *root
+                && activated[index]
+            {
+                activated[root] = true;
+            }
+        }
+        for (window, activated) in self.toplevels.iter().zip(activated) {
+            window
+                .user_data()
+                .get::<ToplevelState>()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .activated = activated;
+        }
+        !changes.is_empty()
     }
 
     pub fn remove_toplevel(&mut self, toplevel: &W) {
@@ -383,6 +499,7 @@ where
 
     pub fn refresh(&mut self, workspace_state: &WorkspaceState<D>) {
         let mut dirty = std::mem::replace(&mut self.dirty, false);
+        dirty |= self.sync_families();
 
         self.toplevels.retain(|window| {
             let mut state = window
@@ -469,6 +586,10 @@ where
         .unwrap()
         .lock()
         .unwrap();
+    if !state.listed {
+        return false;
+    }
+    let activated = state.activated;
     let (_info, instance) = match state.instances.iter().find(|(i, _)| i == info) {
         Some(i) => i,
         None => {
@@ -509,7 +630,7 @@ where
     let new_states = if handle_state.states.as_ref().is_none_or(|states| {
         (states.contains(&States::Maximized) != window.is_maximized())
             || (states.contains(&States::Fullscreen) != window.is_fullscreen())
-            || (states.contains(&States::Activated) != window.is_activated())
+            || (states.contains(&States::Activated) != activated)
             || (states.contains(&States::Minimized) != window.is_minimized())
             || (instance.version() >= zcosmic_toplevel_info_v1::REQ_GET_COSMIC_TOPLEVEL_SINCE
                 && states.contains(&States::Sticky) != window.is_sticky())
@@ -521,7 +642,7 @@ where
         if window.is_fullscreen() {
             states.push(States::Fullscreen);
         }
-        if window.is_activated() {
+        if activated {
             states.push(States::Activated);
         }
         if window.is_minimized() {
@@ -723,3 +844,49 @@ macro_rules! delegate_toplevel_info {
     };
 }
 pub(crate) use delegate_toplevel_info;
+
+/// WMDE: for each window, given the index of its parent, the index of the root of its family;
+/// `None` for a window without a parent and for one whose chain of parents runs in a cycle.
+fn family_roots(parents: &[Option<usize>]) -> Vec<Option<usize>> {
+    (0..parents.len())
+        .map(|index| {
+            let mut current = parents[index]?;
+            for _ in 0..parents.len() {
+                match parents[current] {
+                    Some(parent) => current = parent,
+                    None => return Some(current),
+                }
+            }
+            // A chain longer than the list runs in a cycle.
+            None
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::family_roots;
+
+    #[test]
+    fn windows_without_a_parent_have_no_root() {
+        assert_eq!(family_roots(&[None, None]), vec![None, None]);
+    }
+
+    #[test]
+    fn a_chain_of_parents_leads_to_its_root() {
+        // 0 <- 1 <- 2, and 3 on its own
+        assert_eq!(
+            family_roots(&[None, Some(0), Some(1), None]),
+            vec![None, Some(0), Some(0), None]
+        );
+    }
+
+    #[test]
+    fn a_cycle_has_no_root() {
+        // 0 <-> 1, and 2 hangs off the cycle
+        assert_eq!(
+            family_roots(&[Some(1), Some(0), Some(0)]),
+            vec![None, None, None]
+        );
+    }
+}

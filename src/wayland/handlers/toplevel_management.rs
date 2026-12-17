@@ -239,7 +239,10 @@ impl ToplevelManagementHandler for State {
 
     fn minimize(&mut self, _dh: &DisplayHandle, window: &<Self as ToplevelInfoHandler>::Window) {
         let mut shell = self.common.shell.write();
-        shell.minimize_request(window, ModalBehavior::Block);
+        // WMDE: a panel button stands for the window's whole family, its dialogs included
+        // (`ToplevelInfoState::family_roots`), and `minimize_request` takes them along, so a
+        // modal dialog does not hold the window back here.
+        shell.minimize_request(window, ModalBehavior::Ignore);
     }
 
     fn unminimize(&mut self, _dh: &DisplayHandle, window: &<Self as ToplevelInfoHandler>::Window) {
