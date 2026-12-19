@@ -1604,12 +1604,28 @@ impl Common {
             self.event_loop_handle
                 .insert_idle(move |state| state.switcher_cancel(Some(generation)));
         }
+        // WMDE: the workspace the output showed; its windows join the workspace shown on the
+        // output that takes them, as Windows moves the windows of a disconnected display.
+        let shown = shell_ref
+            .workspaces
+            .sets
+            .get(output)
+            .map(|set| set.workspaces[set.active].handle);
+        let mut workspace_state = self.workspace_state.update();
         shell_ref.workspaces.remove_output(
             output,
             shell_ref.seats.iter(),
-            &mut self.workspace_state.update(),
+            &mut workspace_state,
             &self.xdg_activation_state,
         );
+        if let Some(shown) = shown {
+            shell_ref.merge_into_active_workspace(
+                &shown,
+                &mut workspace_state,
+                &self.event_loop_handle,
+            );
+        }
+        std::mem::drop(workspace_state);
 
         std::mem::drop(shell);
         self.refresh(); // cleans up excess of workspaces and empty workspaces
@@ -3927,6 +3943,69 @@ impl Shell {
         }
 
         new_pos.map(|pos| (focus_target, pos))
+    }
+
+    /// WMDE: moves every window of workspace `from` onto the active workspace of the output
+    /// `from` is on. Floating windows keep their place, minimized ones stay minimized,
+    /// fullscreen ones stay fullscreen, and the window holding the keyboard keeps it. Nothing
+    /// happens when `from` is that active workspace.
+    pub fn merge_into_active_workspace(
+        &mut self,
+        from: &WorkspaceHandle,
+        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
+        evlh: &LoopHandle<'static, State>,
+    ) {
+        let Some(output) = self
+            .workspaces
+            .space_for_handle(from)
+            .map(|w| w.output.clone())
+        else {
+            return;
+        };
+        let Some(to) = self.active_space(&output).map(|w| w.handle) else {
+            return;
+        };
+        if to == *from {
+            return;
+        }
+
+        let from_workspace = self.workspaces.space_for_handle_mut(from).unwrap();
+        // Taken as they are: `move_element` would unminimize them.
+        let minimized = std::mem::take(&mut from_workspace.minimized_windows);
+        let fullscreen = from_workspace
+            .get_fullscreen_surfaces()
+            .map(|f| f.surface.clone())
+            .collect::<Vec<_>>();
+        let mapped = from_workspace.mapped().cloned().collect::<Vec<_>>();
+
+        for element in &mapped {
+            let _ = self.move_element(None, element, from, &to, false, None, workspace_state);
+        }
+        for surface in &fullscreen {
+            let _ = self.move_window(None, surface, from, &to, false, None, workspace_state, evlh);
+        }
+
+        let to_workspace = self.workspaces.space_for_handle_mut(&to).unwrap();
+        for window in &minimized {
+            for surface in window.windows() {
+                toplevel_leave_workspace(&surface, from);
+                toplevel_enter_workspace(&surface, &to);
+            }
+        }
+        to_workspace.minimized_windows.extend(minimized);
+
+        for seat in self.seats.iter() {
+            let focused = match seat.get_keyboard().and_then(|k| k.current_focus()) {
+                Some(KeyboardFocusTarget::Element(element)) if mapped.contains(&element) => {
+                    FocusTarget::Window(element)
+                }
+                Some(KeyboardFocusTarget::Fullscreen(surface)) if fullscreen.contains(&surface) => {
+                    FocusTarget::Fullscreen(surface)
+                }
+                _ => continue,
+            };
+            to_workspace.focus_stack.get_mut(seat).append(focused);
+        }
     }
 
     #[must_use]
