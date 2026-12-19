@@ -1,9 +1,9 @@
 use crate::{
     backend::render::{
         IndicatorShader, Key, Usage,
+        backdrop::{self, BackdropElement},
         cursor::CursorState,
         element::AsGlowRenderer,
-        backdrop::{self, BackdropElement},
         shadow::ShadowShader,
         wayland::SurfaceRenderElement,
     },

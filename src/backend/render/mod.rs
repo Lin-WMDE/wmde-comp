@@ -89,9 +89,9 @@ use smithay::{
 use smithay_egui::EguiState;
 
 pub mod animations;
+pub mod backdrop;
 pub mod cursor;
 pub mod element;
-pub mod backdrop;
 pub mod shadow;
 pub mod startup_backdrop;
 pub mod wayland;

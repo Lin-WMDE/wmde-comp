@@ -57,9 +57,9 @@ pub mod window;
 pub use self::window::CosmicWindow;
 pub mod resize_indicator;
 // WMDE: the drag-to-top layout strip.
-pub mod tile_strip;
 pub mod stack_hover;
 pub mod swap_indicator;
+pub mod tile_strip;
 
 #[cfg(feature = "debug")]
 use egui_plot::{Corner, Legend, Plot, PlotPoints, Polygon};
