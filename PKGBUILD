@@ -31,7 +31,7 @@ pkgver() {
   cd "$srcdir/$pkgname"
   # WMDE version: <COSMIC major.minor>.<WMDE release>.<commits since the nearest tag>.g<short>.
   local desc
-  desc=$(git describe --long --tags --abbrev=7 2>/dev/null || true)
+  desc=$(git describe --long --tags --match 'pre-*' --abbrev=7 2>/dev/null || true)
   if [ -n "$desc" ]; then
     printf '1.12.2.%s.g%s' "$(printf '%s' "$desc" | sed -E 's/.*-([0-9]+)-g[0-9a-f]+$/\1/')" "$(git rev-parse --short=7 HEAD)"
   else
