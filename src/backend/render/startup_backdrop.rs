@@ -126,15 +126,16 @@ fn is_greeter() -> bool {
 }
 
 /// The wallpaper of every output that has its own, plus the default one, the way wmde-bg picks
-/// them on startup. Only reads: `Context::same_on_all` would write its default back.
+/// them on startup.
 fn wallpaper_fills() -> HashMap<String, Fill> {
-    let config = match cosmic_bg_config::context() {
-        Ok(context) => context.0,
+    let context = match cosmic_bg_config::context() {
+        Ok(context) => context,
         Err(err) => {
             warn!(?err, "No wallpaper config for the startup backdrop");
             return HashMap::new();
         }
     };
+    let config = &context.0;
     let state = BgState::state()
         .ok()
         .map(|state| match BgState::get_entry(&state) {
@@ -148,10 +149,7 @@ fn wallpaper_fills() -> HashMap<String, Fill> {
             .get::<Entry>(cosmic_bg_config::DEFAULT_BACKGROUND)
             .unwrap_or_else(|_| Entry::fallback()),
     ];
-    if !config
-        .get::<bool>(cosmic_bg_config::SAME_ON_ALL)
-        .unwrap_or(true)
-    {
+    if !context.same_on_all() {
         let outputs = config
             .get::<Vec<String>>(cosmic_bg_config::BACKGROUNDS)
             .unwrap_or_default();
