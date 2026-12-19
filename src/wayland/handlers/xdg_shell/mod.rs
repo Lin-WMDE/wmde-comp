@@ -137,6 +137,8 @@ impl XdgShellHandler for State {
                             && !(keyboard.has_grab(serial)
                                 || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
                         {
+                            // WMDE: a refused grab dismisses the menu with no trace otherwise.
+                            tracing::warn!("Popup grab refused: the keyboard holds another grab");
                             grab.ungrab(PopupUngrabStrategy::All);
                             return;
                         }
@@ -157,6 +159,8 @@ impl XdgShellHandler for State {
                                     grab.previous_serial().unwrap_or_else(|| grab.serial()),
                                 ))
                         {
+                            // WMDE: logged as for the keyboard above.
+                            tracing::warn!("Popup grab refused: the pointer holds another grab");
                             grab.ungrab(PopupUngrabStrategy::All);
                             return;
                         }
