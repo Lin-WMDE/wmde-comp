@@ -41,7 +41,8 @@ use smithay::{
         renderer::element::RenderElementStates,
     },
     desktop::{
-        LayerSurface, PopupKind, WindowSurface, WindowSurfaceType, layer_map_for_output,
+        LayerSurface, PopupKind, WindowSurface, WindowSurfaceType, find_popup_root_surface,
+        layer_map_for_output,
         space::SpaceElement,
         utils::{
             OutputPresentationFeedback, surface_presentation_feedback_flags_from_states,
@@ -1968,25 +1969,21 @@ impl Shell {
     pub fn get_output_for_focus(&self, seat: &Seat<State>) -> Option<Output> {
         let mut focus_target = seat.get_keyboard().unwrap().current_focus()?;
 
+        // WMDE: a popup counts by the root of its chain, a window or a layer surface. By its
+        // parent window alone, a popup of a layer surface (the Start menu of the panel) and a
+        // submenu had no output; the seat then had no focused output, and the render order
+        // judged a fullscreen window focused by the focus stack and hid the Top layer, the
+        // focused menu with it.
         if let KeyboardFocusTarget::Popup(popup) = &focus_target {
-            let new_target = match popup {
-                PopupKind::Xdg(popup) => {
-                    if let Some(parent) = popup.get_parent_surface() {
-                        self.element_for_surface(&parent).cloned()
-                    } else {
-                        None
-                    }
-                }
-                PopupKind::InputMethod(popup) => {
-                    if let Some(parent) = popup.get_parent() {
-                        self.element_for_surface(&parent.surface).cloned()
-                    } else {
-                        None
-                    }
-                }
-            }?;
-
-            focus_target = KeyboardFocusTarget::Element(new_target);
+            let root = find_popup_root_surface(popup).ok()?;
+            focus_target = match self.element_for_surface(&root) {
+                Some(element) => KeyboardFocusTarget::Element(element.clone()),
+                None => KeyboardFocusTarget::LayerSurface(self.outputs().find_map(|output| {
+                    layer_map_for_output(output)
+                        .layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
+                        .cloned()
+                })?),
+            };
         }
 
         match focus_target {
