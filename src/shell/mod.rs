@@ -3950,6 +3950,15 @@ impl Shell {
         if let Some(shown) = shown {
             self.merge_into_active_workspace(&shown, workspace_state, evlh);
         }
+        // `Workspaces::remove_output` forgets the focused output of a seat focused on `output`.
+        // A window that kept the keyboard through the merge gives `refresh_focus` nothing to
+        // fix, so the seat would stay without one, and every action that needs it (fullscreen,
+        // move to a workspace, floating) would do nothing until the focus moved.
+        for seat in self.seats.iter() {
+            if seat.focused_output().is_none() {
+                seat.set_focused_output(self.get_output_for_focus(seat).as_ref());
+            }
+        }
     }
 
     /// WMDE: moves every window of workspace `from` onto the active workspace of the output
