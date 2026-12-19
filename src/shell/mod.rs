@@ -1604,28 +1604,12 @@ impl Common {
             self.event_loop_handle
                 .insert_idle(move |state| state.switcher_cancel(Some(generation)));
         }
-        // WMDE: the workspace the output showed; its windows join the workspace shown on the
-        // output that takes them, as Windows moves the windows of a disconnected display.
-        let shown = shell_ref
-            .workspaces
-            .sets
-            .get(output)
-            .map(|set| set.workspaces[set.active].handle);
-        let mut workspace_state = self.workspace_state.update();
-        shell_ref.workspaces.remove_output(
+        shell_ref.remove_output(
             output,
-            shell_ref.seats.iter(),
-            &mut workspace_state,
+            &mut self.workspace_state.update(),
             &self.xdg_activation_state,
+            &self.event_loop_handle,
         );
-        if let Some(shown) = shown {
-            shell_ref.merge_into_active_workspace(
-                &shown,
-                &mut workspace_state,
-                &self.event_loop_handle,
-            );
-        }
-        std::mem::drop(workspace_state);
 
         std::mem::drop(shell);
         self.refresh(); // cleans up excess of workspaces and empty workspaces
@@ -3943,6 +3927,32 @@ impl Shell {
         }
 
         new_pos.map(|pos| (focus_target, pos))
+    }
+
+    /// WMDE: takes `output` out of the workspaces, unplugged or turned off in the display
+    /// settings alike. The windows of the workspace it showed join the workspace shown on the
+    /// output that takes them, as Windows moves the windows of a disconnected display.
+    pub fn remove_output(
+        &mut self,
+        output: &Output,
+        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
+        xdg_activation_state: &XdgActivationState,
+        evlh: &LoopHandle<'static, State>,
+    ) {
+        let shown = self
+            .workspaces
+            .sets
+            .get(output)
+            .map(|set| set.workspaces[set.active].handle);
+        self.workspaces.remove_output(
+            output,
+            self.seats.iter(),
+            workspace_state,
+            xdg_activation_state,
+        );
+        if let Some(shown) = shown {
+            self.merge_into_active_workspace(&shown, workspace_state, evlh);
+        }
     }
 
     /// WMDE: moves every window of workspace `from` onto the active workspace of the output

@@ -589,15 +589,13 @@ impl LockedBackend<'_> {
                     shell_ref.workspaces.add_output(output, workspace_state);
                     shell_ref.add_output_zoom_state(output, loop_handle);
                 }
-                _ => {
-                    let shell = &mut *shell_ref;
-                    shell.workspaces.remove_output(
-                        output,
-                        shell.seats.iter(),
-                        workspace_state,
-                        xdg_activation_state,
-                    )
-                }
+                // WMDE: through the shell, so the windows it showed move over as on unplug.
+                _ => shell_ref.remove_output(
+                    output,
+                    workspace_state,
+                    xdg_activation_state,
+                    loop_handle,
+                ),
             }
 
             layer_map_for_output(output).arrange();
