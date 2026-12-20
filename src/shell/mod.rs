@@ -67,7 +67,7 @@ use smithay::{
         seat::WaylandFocus,
         session_lock::LockSurface,
         shell::{
-            wlr_layer::{ExclusiveZone, KeyboardInteractivity, Layer, LayerSurfaceCachedState},
+            wlr_layer::{KeyboardInteractivity, Layer, LayerSurfaceCachedState},
             xdg::{XDG_POPUP_ROLE, XdgPopupSurfaceData},
         },
         xdg_activation::XdgActivationState,
@@ -3470,16 +3470,21 @@ impl Shell {
             .unwrap();
         let pending = self.pending_layers.remove(pos);
 
-        // WMDE: a surface that reserves an edge of the screen - a panel, a dock - is not given the
-        // keyboard as it appears: the panel maps its surfaces anew on every change of its layout and
-        // whenever a monitor comes, and each time took the focus from the window in use.
+        // WMDE: an on-demand surface takes the keyboard as it appears only when it is anchored to
+        // no edge, a dialog in the middle of the screen. A panel or a dock is anchored to an edge,
+        // and maps its surfaces anew on every change of its layout and whenever a monitor comes:
+        // each time it took the focus from the window in use. Its exclusive zone cannot tell it
+        // apart, it is set only after the first commit. An exclusive surface still takes it.
         let wants_focus = {
             with_states(pending.surface.wl_surface(), |states| {
                 let mut state = states.cached_state.get::<LayerSurfaceCachedState>();
                 let current = state.current();
                 matches!(current.layer, Layer::Top | Layer::Overlay)
-                    && current.keyboard_interactivity != KeyboardInteractivity::None
-                    && !matches!(current.exclusive_zone, ExclusiveZone::Exclusive(zone) if zone > 0)
+                    && match current.keyboard_interactivity {
+                        KeyboardInteractivity::Exclusive => true,
+                        KeyboardInteractivity::OnDemand => current.anchor.is_empty(),
+                        KeyboardInteractivity::None => false,
+                    }
             })
         };
 
