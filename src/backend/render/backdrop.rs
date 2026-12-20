@@ -67,10 +67,10 @@ const BLUR_SHARE: f32 = 1.0 / 10.0;
 /// The grey whose luminosity the backdrop takes, all of it: the wallpaper gives only its hue and
 /// saturation, so a black wallpaper does not darken the title bar and a light stripe does not
 /// light it up. Dark: below the window background (32), the darker shade Windows 11 gives its
-/// tabbed windows. Light: Windows 11's light tint; not the theme's window background, which is
+/// tabbed windows. Light: just below white; not the theme's window background, which is
 /// white, and white has no hue to keep.
 const TINT_DARK: [u8; 4] = [0x12, 0x12, 0x12, 255];
-const TINT_LIGHT: [u8; 4] = [0xf3, 0xf3, 0xf3, 255];
+const TINT_LIGHT: [u8; 4] = [0xee, 0xee, 0xee, 255];
 /// Share of the wallpaper's hue and saturation kept at the tint's luminosity; the rest is the
 /// tint itself.
 const TONE_KEPT_DARK: f32 = 0.35;
@@ -692,8 +692,8 @@ mod tests {
         let [r, g, b, _] = pixels[..4] else {
             unreachable!()
         };
-        // Light, and blue: #F0F3F9.
-        assert_eq!([r, g, b], [240, 243, 249]);
-        assert!((lum8(&pixels[..3]) - 243.0).abs() <= 1.0);
+        // Light, and blue: #EAEEF7.
+        assert_eq!([r, g, b], [234, 238, 247]);
+        assert!((lum8(&pixels[..3]) - 238.0).abs() <= 1.0);
     }
 }
