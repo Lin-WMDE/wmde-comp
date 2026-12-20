@@ -979,7 +979,17 @@ impl State {
             // The same path as a click on the panel: restores a minimized window, switches
             // its workspace if need be, raises and focuses it.
             let dh = self.common.display_handle.clone();
-            ToplevelManagementHandler::activate(self, &dh, &surface_of(target), seat);
+            ToplevelManagementHandler::activate(self, &dh, &surface_of(target), seat.clone());
+            // WMDE: `activate` moves the pointer only to another output, which suits a click on
+            // the panel. A pick here comes from the keyboard, so the pointer follows the focus
+            // onto the window when it is told to, as with the style that shows no switcher.
+            if self.common.config.cosmic_conf.cursor_follows_focus {
+                let seat =
+                    seat.unwrap_or_else(|| self.common.shell.read().seats.last_active().clone());
+                if let Some(focus) = seat.get_keyboard().and_then(|k| k.current_focus()) {
+                    Shell::set_focus(self, Some(&focus), &seat, None, true);
+                }
+            }
         }
     }
 
