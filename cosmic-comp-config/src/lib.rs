@@ -129,7 +129,7 @@ pub struct CosmicCompConfig {
     pub cursor_theme: Option<String>,
     pub activation_policy: ActivationPolicy,
     pub decoration_preference: DecorationPreference,
-    // WMDE: a trial, see src/backend/render/backdrop.rs. Upstream has no such field.
+    // WMDE: see src/backend/render/backdrop.rs. Upstream has no such field.
     /// Draws the backdrop (the blurred, tinted wallpaper) under the title bars the compositor draws
     pub backdrop_titlebars: bool,
     // WMDE: the Alt+Tab switcher, see src/shell/switcher. Upstream has no such field.
@@ -182,7 +182,7 @@ impl Default for CosmicCompConfig {
             cursor_theme: None,
             activation_policy: ActivationPolicy::default(),
             decoration_preference: DecorationPreference::default(),
-            backdrop_titlebars: false,
+            backdrop_titlebars: true,
             window_switcher: WindowSwitcherConfig::default(),
         }
     }

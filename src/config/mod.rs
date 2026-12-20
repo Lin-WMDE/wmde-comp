@@ -1034,7 +1034,11 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                 }
             }
             "backdrop_titlebars" => {
-                let new = get_config::<bool>(&config, "backdrop_titlebars");
+                let new = get_config_or(
+                    &config,
+                    "backdrop_titlebars",
+                    CosmicCompConfig::default().backdrop_titlebars,
+                );
                 if new != state.common.config.cosmic_conf.backdrop_titlebars {
                     state.common.config.cosmic_conf.backdrop_titlebars = new;
                     crate::backend::render::backdrop::set_enabled(new);
