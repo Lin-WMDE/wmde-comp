@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! WMDE: the backdrop under the title bars the compositor draws itself (a trial, off by default).
+//! WMDE: the backdrop under window title bars.
 //!
 //! The backdrop as Windows 11 has it: not transparency, but the wallpaper - blurred and tinted once -
 //! cut out at the window's position on screen. Windows underneath never show through, so
@@ -12,8 +12,9 @@
 //! gradient, a slideshow frame). An inactive window gets the flat theme background instead,
 //! as in Windows 11.
 //!
-//! Only server-side title bars (`CosmicWindow`) take part. Clients drawing their own title
-//! bar, the stack tabs and the compositor's menus are untouched.
+//! Server-side title bars (`CosmicWindow`) take part, and client-decorated windows under the
+//! region of their background effect (`ext_background_effect_v1`). The stack tabs and the
+//! compositor's menus are untouched.
 
 use std::{
     borrow::{Borrow, BorrowMut},
@@ -60,20 +61,20 @@ const WALLPAPER_NAMESPACE: &str = "wallpaper";
 /// Longer side of the reduced wallpaper, in pixels. The result is blurred far beyond this
 /// resolution, so more pixels only cost time.
 const SOURCE_SIDE: usize = 256;
-/// Blur radius as a share of the reduced picture's width: about 8 px of 240, which is some
-/// 64 px on a 1920 px wide output.
-const BLUR_SHARE: f32 = 1.0 / 30.0;
-/// Tint colour, Windows 11's values. Not the theme's window background: the light one is
-/// white, and the luminosity of white turns any wallpaper white.
-const TINT_DARK: [u8; 4] = [0x20, 0x20, 0x20, 255];
+/// Blur radius as a share of the reduced picture's width: some 25 px of 256, about 190 px on
+/// a 1920 px wide output, so no shape of the wallpaper can be made out.
+const BLUR_SHARE: f32 = 1.0 / 10.0;
+/// The grey whose luminosity the backdrop takes, all of it: the wallpaper gives only its hue and
+/// saturation, so a black wallpaper does not darken the title bar and a light stripe does not
+/// light it up. Dark: below the window background (32), the darker shade Windows 11 gives its
+/// tabbed windows. Light: Windows 11's light tint; not the theme's window background, which is
+/// white, and white has no hue to keep.
+const TINT_DARK: [u8; 4] = [0x12, 0x12, 0x12, 255];
 const TINT_LIGHT: [u8; 4] = [0xf3, 0xf3, 0xf3, 255];
-/// Tint opacity over the luminosity-blended wallpaper. Weaker than Windows 11's 0.8 and 0.5,
-/// under which the effect is next to invisible on a muted wallpaper.
-const TINT_OPACITY_DARK: f32 = 0.6;
-const TINT_OPACITY_LIGHT: f32 = 0.35;
-/// How much of the wallpaper's own luminosity the tint's replaces. Windows 11 replaces all of
-/// it (1.0); the rest left here keeps sky lighter and blue, forest darker and green.
-const LUMINOSITY_OPACITY: f32 = 0.8;
+/// Share of the wallpaper's hue and saturation kept at the tint's luminosity; the rest is the
+/// tint itself.
+const TONE_KEPT_DARK: f32 = 0.35;
+const TONE_KEPT_LIGHT: f32 = 0.5;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Bumped on every new source picture, so elements showing it report a new commit.
@@ -358,18 +359,19 @@ fn reduce(pool: &[u8], data: BufferData) -> Option<image::RgbImage> {
     Some(out)
 }
 
-/// Blurs the reduced wallpaper and tints it the way Windows 11 does: the luminosity of
-/// the tint over the hue and saturation of the wallpaper (at `LUMINOSITY_OPACITY`), then the
-/// tint itself on top.
+/// Blurs the reduced wallpaper and tints it the way Windows 11 does: the luminosity of the
+/// tint over the hue and saturation of the wallpaper, then the tint itself on top, keeping
+/// `TONE_KEPT_*` of the wallpaper's tone. The tint is grey, so every pixel ends at its
+/// luminosity.
 /// Returns RGBA bytes for `Fourcc::Abgr8888`.
 fn build(reduced: image::RgbImage, tint: [u8; 4], dark: bool) -> (Size<i32, Buffer>, Vec<u8>) {
     let sigma = (reduced.width() as f32 * BLUR_SHARE).max(1.0);
     let blurred = image::imageops::blur(&reduced, sigma);
     let tint_rgb = [tint[0], tint[1], tint[2]].map(|c| c as f32 / 255.0);
-    let tint_opacity = if dark {
-        TINT_OPACITY_DARK
+    let tone_kept = if dark {
+        TONE_KEPT_DARK
     } else {
-        TINT_OPACITY_LIGHT
+        TONE_KEPT_LIGHT
     };
 
     let mut pixels = Vec::with_capacity(blurred.len() / 3 * 4);
@@ -377,8 +379,7 @@ fn build(reduced: image::RgbImage, tint: [u8; 4], dark: bool) -> (Size<i32, Buff
         let wallpaper = pixel.0.map(|c| c as f32 / 255.0);
         let toned = set_lum(wallpaper, lum(tint_rgb));
         for i in 0..3 {
-            let blended = wallpaper[i] + (toned[i] - wallpaper[i]) * LUMINOSITY_OPACITY;
-            let c = blended + (tint_rgb[i] - blended) * tint_opacity;
+            let c = tint_rgb[i] + (toned[i] - tint_rgb[i]) * tone_kept;
             pixels.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
         }
         pixels.push(255);
@@ -655,8 +656,13 @@ mod tests {
         assert!(blue[2] > blue[0] && blue[2] > blue[1]);
     }
 
+    /// Luminosity of an output pixel as `lum` weighs it, in 0..255.
+    fn lum8(pixel: &[u8]) -> f32 {
+        lum([pixel[0], pixel[1], pixel[2]].map(f32::from))
+    }
+
     #[test]
-    fn dark_backdrop_stays_close_to_the_tint() {
+    fn dark_backdrop_takes_the_tint_luminosity_and_the_wallpaper_hue() {
         let reduced = image::RgbImage::from_pixel(16, 9, image::Rgb([30, 90, 200]));
         let (size, pixels) = build(reduced, TINT_DARK, true);
         assert_eq!((size.w, size.h), (16, 9));
@@ -665,8 +671,18 @@ mod tests {
             unreachable!()
         };
         assert_eq!(a, 255);
-        // Dark, and clearly blue: #162643.
-        assert_eq!([r, g, b], [22, 38, 67]);
+        // Darker than the window background (32), and blue: #0C131F.
+        assert_eq!([r, g, b], [12, 19, 31]);
+    }
+
+    #[test]
+    fn dark_backdrop_keeps_its_luminosity_over_black_white_and_bright_wallpaper() {
+        for colour in [[0, 0, 0], [255, 255, 255], [240, 200, 40], [20, 20, 30]] {
+            let reduced = image::RgbImage::from_pixel(16, 9, image::Rgb(colour));
+            let (_, pixels) = build(reduced, TINT_DARK, true);
+            let l = lum8(&pixels[..3]);
+            assert!((l - 18.0).abs() <= 1.0, "{colour:?} -> {:?}", &pixels[..3]);
+        }
     }
 
     #[test]
@@ -676,7 +692,8 @@ mod tests {
         let [r, g, b, _] = pixels[..4] else {
             unreachable!()
         };
-        // Light, and clearly blue: #D4DFF4.
-        assert_eq!([r, g, b], [212, 223, 244]);
+        // Light, and blue: #F0F3F9.
+        assert_eq!([r, g, b], [240, 243, 249]);
+        assert!((lum8(&pixels[..3]) - 243.0).abs() <= 1.0);
     }
 }
