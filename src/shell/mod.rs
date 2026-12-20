@@ -67,7 +67,7 @@ use smithay::{
         seat::WaylandFocus,
         session_lock::LockSurface,
         shell::{
-            wlr_layer::{KeyboardInteractivity, Layer, LayerSurfaceCachedState},
+            wlr_layer::{ExclusiveZone, KeyboardInteractivity, Layer, LayerSurfaceCachedState},
             xdg::{XDG_POPUP_ROLE, XdgPopupSurfaceData},
         },
         xdg_activation::XdgActivationState,
@@ -3470,11 +3470,16 @@ impl Shell {
             .unwrap();
         let pending = self.pending_layers.remove(pos);
 
+        // WMDE: a surface that reserves an edge of the screen - a panel, a dock - is not given the
+        // keyboard as it appears: the panel maps its surfaces anew on every change of its layout and
+        // whenever a monitor comes, and each time took the focus from the window in use.
         let wants_focus = {
             with_states(pending.surface.wl_surface(), |states| {
                 let mut state = states.cached_state.get::<LayerSurfaceCachedState>();
-                matches!(state.current().layer, Layer::Top | Layer::Overlay)
-                    && state.current().keyboard_interactivity != KeyboardInteractivity::None
+                let current = state.current();
+                matches!(current.layer, Layer::Top | Layer::Overlay)
+                    && current.keyboard_interactivity != KeyboardInteractivity::None
+                    && !matches!(current.exclusive_zone, ExclusiveZone::Exclusive(zone) if zone > 0)
             })
         };
 
