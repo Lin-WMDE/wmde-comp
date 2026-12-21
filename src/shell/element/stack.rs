@@ -814,6 +814,8 @@ impl CosmicStack {
             p.theme = theme.clone();
         });
         self.0.set_theme(theme);
+        // WMDE: rebuild the tabs with the new theme and font now, as `CosmicWindow::set_theme`.
+        self.0.force_update();
     }
 
     pub fn update_appearance_conf(&self, appearance: &AppearanceConfig) {

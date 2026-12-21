@@ -1467,17 +1467,24 @@ impl Workspaces {
             s.theme = theme.clone();
 
             s.sticky_layer.theme = theme.clone();
-            s.sticky_layer.mapped().for_each(|m| {
-                m.update_theme(theme.clone());
-            });
+            // WMDE: minimized windows too, here and below: nothing gives them the theme later, and
+            // they came back with the title bar of the previous one.
+            s.sticky_layer
+                .mapped()
+                .chain(s.minimized_windows.iter().flat_map(|m| m.mapped()))
+                .for_each(|m| {
+                    m.update_theme(theme.clone());
+                });
 
             for w in &mut s.workspaces {
                 w.tiling_layer.theme = theme.clone();
                 w.floating_layer.theme = theme.clone();
 
-                w.mapped().for_each(|m| {
-                    m.update_theme(theme.clone());
-                });
+                w.mapped()
+                    .chain(w.minimized_windows.iter().flat_map(|m| m.mapped()))
+                    .for_each(|m| {
+                        m.update_theme(theme.clone());
+                    });
             }
         }
 

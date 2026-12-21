@@ -20,9 +20,18 @@ pub(crate) fn active_window_hint(theme: &Theme) -> palette::Srgba {
     }
 }
 
+/// WMDE: gives the theme to the widgets of libcosmic. They read the interface font (and some radii
+/// and colors) from its process-wide theme, not from the one they are drawn with. An application's
+/// runtime keeps that theme current; the compositor has no such runtime, and without this every
+/// title bar and menu keeps the built-in dark theme and its font.
+fn share_with_widgets(theme: &cosmic::Theme) {
+    cosmic::theme::set_active(theme.clone());
+}
+
 pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::Error> {
     let theme = cosmic::theme::system_preference();
     cosmic::icon_theme::set_default(theme.cosmic().icon_theme.clone());
+    share_with_widgets(&theme);
 
     let (ping_tx, ping_rx) = calloop::ping::make_ping().unwrap();
     let config_mode_helper = ThemeMode::config()?;
@@ -41,6 +50,8 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
         if state.common.theme.theme_type != new_theme.theme_type {
             state.common.theme = new_theme;
             let theme = state.common.theme.clone();
+            // Before the windows: they rebuild their title bars right away.
+            share_with_widgets(&theme);
             let mut workspace_guard = state.common.workspace_state.update();
             state.common.shell.write().set_theme(
                 theme,
@@ -77,4 +88,41 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
     std::mem::forget(theme_watcher_mode);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share_with_widgets;
+    use cosmic::cosmic_theme::{FontConfig, Theme};
+    use cosmic::iced::font::Family;
+    use std::sync::Arc;
+
+    fn theme_with_font(family: &str) -> cosmic::Theme {
+        let mut theme = Theme::light_default();
+        theme.font = FontConfig::new(family);
+        cosmic::Theme::system(Arc::new(theme))
+    }
+
+    #[test]
+    fn a_change_of_the_font_alone_is_a_change_of_the_theme() {
+        // What the watcher compares before it hands the theme to the windows.
+        assert_ne!(
+            theme_with_font("Font A").theme_type,
+            theme_with_font("Font B").theme_type
+        );
+        assert_eq!(
+            theme_with_font("Font A").theme_type,
+            theme_with_font("Font A").theme_type
+        );
+    }
+
+    #[test]
+    fn widgets_take_the_font_of_the_theme_and_follow_its_change() {
+        for family in ["Font A", "Font B"] {
+            share_with_widgets(&theme_with_font(family));
+            // `default` is the body text, `semibold` the title of a window.
+            assert_eq!(cosmic::font::default().family, Family::Name(family));
+            assert_eq!(cosmic::font::semibold().family, Family::Name(family));
+        }
+    }
 }
