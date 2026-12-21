@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::state::State;
+use crate::{
+    state::State,
+    wayland::handlers::clipboard_keep::{Origin, SelectionOwner},
+};
 use smithay::{
     input::Seat,
     wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget},
-    xwayland::xwm::XwmId,
 };
 use std::os::unix::io::OwnedFd;
 use tracing::warn;
 
 impl SelectionHandler for State {
-    type SelectionUserData = XwmId;
+    type SelectionUserData = SelectionOwner;
 
     fn new_selection(
         &mut self,
         target: SelectionTarget,
         source: Option<SelectionSource>,
-        _seat: Seat<State>,
+        seat: Seat<State>,
     ) {
+        // WMDE: a copy is read for keeping, a clear by its owner drops what was read.
+        if target == SelectionTarget::Clipboard {
+            match &source {
+                Some(source) => self.clipboard_copied(&seat, &source.mime_types(), Origin::Wayland),
+                None => self.clipboard_forget(),
+            }
+        }
+
         let Some(xwm_id) = self
             .common
             .xwayland_state
@@ -63,8 +73,12 @@ impl SelectionHandler for State {
         mime_type: String,
         fd: OwnedFd,
         _seat: Seat<State>,
-        _user_data: &Self::SelectionUserData,
+        user_data: &Self::SelectionUserData,
     ) {
+        if let SelectionOwner::Kept(kept) = user_data {
+            kept.send(&mime_type, fd);
+            return;
+        }
         if let Some(xwm) = self
             .common
             .xwayland_state

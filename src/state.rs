@@ -322,6 +322,8 @@ pub struct Common {
     pub xwayland_scale: Option<f64>,
     pub xwayland_state: Option<XWaylandState>,
     pub xwayland_shell_state: XWaylandShellState,
+    /// WMDE: the clipboard kept after its source goes away (`handlers::clipboard_keep`).
+    pub clipboard_keep: crate::wayland::handlers::clipboard_keep::Keeper,
     pub pointer_focus_state: Option<PointerFocusState>,
     pub session_lock_layer_state: SessionLockLayerState,
 
@@ -843,6 +845,7 @@ impl State {
                 xwayland_scale: None,
                 xwayland_state: None,
                 xwayland_shell_state,
+                clipboard_keep: Default::default(),
                 pointer_focus_state: None,
                 dbus_state,
                 keyboard_layout_state,

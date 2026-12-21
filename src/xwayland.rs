@@ -15,7 +15,10 @@ use crate::{
     },
     state::State,
     utils::prelude::*,
-    wayland::handlers::xdg_activation::ActivationContext,
+    wayland::handlers::{
+        clipboard_keep::{Origin, SelectionOwner},
+        xdg_activation::ActivationContext,
+    },
 };
 use cosmic::cosmic_theme::gtk_desktop;
 use cosmic_comp_config::{EavesdroppingKeyboardMode, XwaylandDescaling};
@@ -1392,7 +1395,15 @@ impl XwmHandler for State {
         let seat = self.common.shell.read().seats.last_active().clone();
         match selection {
             SelectionTarget::Clipboard => {
-                if let Err(err) = request_data_device_client_selection(&seat, mime_type, fd) {
+                // WMDE: the kept copy has no client to ask (`clipboard_keep`).
+                let kept = match current_data_device_selection_userdata(&seat).as_deref() {
+                    Some(SelectionOwner::Kept(kept)) => Some(kept.clone()),
+                    _ => None,
+                };
+                if let Some(kept) = kept {
+                    kept.send(&mime_type, fd);
+                } else if let Err(err) = request_data_device_client_selection(&seat, mime_type, fd)
+                {
                     error!(
                         ?err,
                         "Failed to request current wayland clipboard for Xwayland.",
@@ -1420,25 +1431,54 @@ impl XwmHandler for State {
         let seat = self.common.shell.read().seats.last_active().clone();
         match selection {
             SelectionTarget::Clipboard => {
-                set_data_device_selection(&self.common.display_handle, &seat, mime_types, xwm)
+                set_data_device_selection(
+                    &self.common.display_handle,
+                    &seat,
+                    mime_types.clone(),
+                    SelectionOwner::Xwm(xwm),
+                );
+                // WMDE: read for keeping, as a Wayland copy is (`clipboard_keep`).
+                self.clipboard_copied(&seat, &mime_types, Origin::X11(xwm));
             }
-            SelectionTarget::Primary => {
-                set_primary_selection(&self.common.display_handle, &seat, mime_types, xwm)
-            }
+            SelectionTarget::Primary => set_primary_selection(
+                &self.common.display_handle,
+                &seat,
+                mime_types,
+                SelectionOwner::Xwm(xwm),
+            ),
         }
     }
 
     fn cleared_selection(&mut self, xwm: XwmId, selection: SelectionTarget) {
+        let owner = SelectionOwner::Xwm(xwm);
+        // WMDE: the X11 owner is gone, the kept copy takes over (`clipboard_keep`). X11 does not
+        // tell a cleared CLIPBOARD from an owner that went away, so both end here.
+        if selection == SelectionTarget::Clipboard {
+            let seats = self
+                .common
+                .shell
+                .read()
+                .seats
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            let bridged = seats.iter().any(|seat| {
+                current_data_device_selection_userdata(seat).as_deref() == Some(&owner)
+            });
+            if bridged && self.clipboard_x11_owner_gone(xwm) {
+                return;
+            }
+        }
         let shell = self.common.shell.read();
         for seat in shell.seats.iter() {
             match selection {
                 SelectionTarget::Clipboard => {
-                    if current_data_device_selection_userdata(seat).as_deref() == Some(&xwm) {
+                    if current_data_device_selection_userdata(seat).as_deref() == Some(&owner) {
                         clear_data_device_selection(&self.common.display_handle, seat)
                     }
                 }
                 SelectionTarget::Primary => {
-                    if current_primary_selection_userdata(seat).as_deref() == Some(&xwm) {
+                    if current_primary_selection_userdata(seat).as_deref() == Some(&owner) {
                         clear_primary_selection(&self.common.display_handle, seat)
                     }
                 }
