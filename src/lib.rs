@@ -413,7 +413,12 @@ fn init_wayland_display(
             move |_, display, state| {
                 // SAFETY: We don't drop the display
                 match unsafe { display.get_mut().dispatch_clients(state) } {
-                    Ok(_) => Ok(PostAction::Continue),
+                    Ok(_) => {
+                        // WMDE: a source destroyed by these requests hands the clipboard to the
+                        // kept copy at once (`clipboard_keep`).
+                        state.clipboard_check();
+                        Ok(PostAction::Continue)
+                    }
                     Err(err) => {
                         error!(?err, "I/O error on the Wayland display");
                         state.common.should_stop = true;

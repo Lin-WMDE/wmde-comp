@@ -8,9 +8,11 @@
 //! paste still works. A clear by the owner drops the copy. The primary selection is not kept.
 //!
 //! smithay drops a client selection whose source is destroyed without telling the handler, so a
-//! Wayland source is watched (`State::clipboard_watch`): `request_data_device_client_selection`
-//! for a type no source offers answers `NoSelection` once the selection is gone, and sends the
-//! client nothing while it is there.
+//! Wayland source is checked after every dispatch of client requests (`State::clipboard_check`),
+//! where alone a source can be destroyed: `request_data_device_client_selection` for a type no
+//! source offers answers `NoSelection` once the selection is gone, and sends the client nothing
+//! while it is there. The kept copy is set in the same turn of the event loop, so a paste never
+//! finds the clipboard empty in between.
 
 use std::{
     collections::HashMap,
@@ -66,8 +68,6 @@ const TOTAL_LIMIT: usize = 256 << 20;
 const SECRET_HINT: &str = "x-kde-passwordManagerHint";
 /// How long reading one copy may take: 200 MB from a slow source fits.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// How often a Wayland source is checked for being gone.
-const WATCH_INTERVAL: Duration = Duration::from_millis(500);
 /// A type no source offers, for the check above.
 const PROBE_TYPE: &str = "application/x-wmde-clipboard-probe";
 /// Bytes read from a source per wake-up, so a fast large source does not stall the frame.
@@ -226,6 +226,8 @@ impl Capture {
 pub struct Keeper {
     generation: u64,
     capture: Option<Capture>,
+    /// `/dev/null`, duplicated for each check: the check consumes a descriptor.
+    probe: Option<OwnedFd>,
 }
 
 impl State {
@@ -349,17 +351,6 @@ impl State {
         if let Err(err) = timeout {
             warn!(err = ?err.error, "Cannot time the clipboard reads");
         }
-        if origin == Origin::Wayland {
-            let watch = self
-                .common
-                .event_loop_handle
-                .insert_source(Timer::from_duration(WATCH_INTERVAL), move |_, _, state| {
-                    state.clipboard_watch(generation)
-                });
-            if let Err(err) = watch {
-                warn!(err = ?err.error, "Cannot watch the clipboard source");
-            }
-        }
     }
 
     fn clipboard_capture(&mut self, generation: u64) -> Option<&mut Capture> {
@@ -435,24 +426,33 @@ impl State {
         }
     }
 
-    /// Checks whether a Wayland source is gone, and sets the kept copy when it is.
-    fn clipboard_watch(&mut self, generation: u64) -> TimeoutAction {
-        let Some(seat) = self.clipboard_capture(generation).map(|c| c.seat.clone()) else {
-            return TimeoutAction::Drop;
+    /// After client requests are dispatched: sets the kept copy if a Wayland source went away.
+    pub fn clipboard_check(&mut self) {
+        let Some(seat) = self
+            .common
+            .clipboard_keep
+            .capture
+            .as_ref()
+            .filter(|c| c.origin == Origin::Wayland)
+            .map(|c| c.seat.clone())
+        else {
+            return;
         };
         if current_data_device_selection_userdata(&seat).is_some() {
-            // The compositor owns the selection now, through the X11 bridge: that copy is newer.
-            return TimeoutAction::Drop;
+            // The compositor owns the selection: a copy of its own or one over the X11 bridge.
+            return;
         }
-        let Ok(probe) = File::open("/dev/null") else {
-            return TimeoutAction::ToDuration(WATCH_INTERVAL);
+        let keeper = &mut self.common.clipboard_keep;
+        if keeper.probe.is_none() {
+            keeper.probe = File::open("/dev/null").ok().map(OwnedFd::from);
+        }
+        let Some(probe) = keeper.probe.as_ref().and_then(|fd| fd.try_clone().ok()) else {
+            return;
         };
-        match request_data_device_client_selection(&seat, PROBE_TYPE.into(), probe.into()) {
-            Err(SelectionRequestError::NoSelection) => {
-                self.clipboard_keep_set();
-                TimeoutAction::Drop
-            }
-            _ => TimeoutAction::ToDuration(WATCH_INTERVAL),
+        if let Err(SelectionRequestError::NoSelection) =
+            request_data_device_client_selection(&seat, PROBE_TYPE.into(), probe)
+        {
+            self.clipboard_keep_set();
         }
     }
 
