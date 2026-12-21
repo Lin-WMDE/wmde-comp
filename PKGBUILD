@@ -15,9 +15,11 @@ url="https://wmde.fun"
 license=('GPL-3.0-only')
 # Runtime libs pulled by smithay (drm/gbm/egl/libinput/libseat/udev/vulkan/x11 backends),
 # xkbcommon, wayland and xwayland at runtime. Verify with namcap after first build.
+# xorg-xrdb: the compositor runs `xrdb` to hand Xcursor.theme and Xcursor.size to Xwayland;
+# without it X11 programs show the stock black X cursor. namcap cannot see this one.
 depends=('glibc' 'gcc-libs' 'wayland' 'libinput' 'libxkbcommon' 'libglvnd'
          'mesa' 'seatd' 'systemd-libs' 'libdisplay-info.so' 'pixman' 'fontconfig'
-         'freetype2' 'expat')
+         'freetype2' 'expat' 'xorg-xrdb')
 makedepends=('rust' 'cargo' 'git' 'just' 'clang' 'lld' 'pkgconf' 'wayland-protocols')
 optdepends=('xorg-xwayland: X11 application support'
             'wmde-session: full WMDE session wiring')
