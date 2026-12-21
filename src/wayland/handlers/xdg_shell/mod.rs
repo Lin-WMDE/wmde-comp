@@ -11,8 +11,8 @@ use crate::{
 use smithay::{
     backend::input::InputTime,
     desktop::{
-        PopupGrab, PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy,
-        WindowSurfaceType, find_popup_root_surface,
+        PopupGrab, PopupKeyboardGrab, PopupKind, PopupUngrabStrategy, WindowSurfaceType,
+        find_popup_root_surface,
     },
     input::{Seat, pointer::Focus},
     output::Output,
@@ -35,9 +35,11 @@ use smithay::{desktop::layer_map_for_output, input::tablet::TabletSeatTrait};
 use std::cell::Cell;
 use tracing::warn;
 
+use self::popup_grab::HeldPopupPointerGrab;
 use super::compositor::client_compositor_state;
 
 pub mod popup;
+mod popup_grab;
 
 pub type PopupGrabData = Cell<Option<PopupGrab<State>>>;
 
@@ -164,7 +166,9 @@ impl XdgShellHandler for State {
                             grab.ungrab(PopupUngrabStrategy::All);
                             return;
                         }
-                        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+                        // WMDE: not smithay's `PopupPointerGrab`, see `popup_grab`.
+                        let pointer_grab = HeldPopupPointerGrab::new(&grab, &pointer);
+                        pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
                     }
 
                     seat.user_data()
