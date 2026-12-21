@@ -161,13 +161,16 @@ pub fn plan(offered: &[String]) -> Vec<Wanted> {
     }
     let mut wanted = Vec::new();
     if let Some(read) = TEXT_TYPES.iter().find(|t| offers(t)) {
+        // Some sources (Firefox) offer a type twice; the kept copy offers it once.
+        let mut serves: Vec<String> = Vec::new();
+        for o in offered {
+            if TEXT_TYPES.contains(&o.as_str()) && !serves.contains(o) {
+                serves.push(o.clone());
+            }
+        }
         wanted.push(Wanted {
             read: read.to_string(),
-            serves: offered
-                .iter()
-                .filter(|o| TEXT_TYPES.contains(&o.as_str()))
-                .cloned()
-                .collect(),
+            serves,
             limit: TEXT_LIMIT,
         });
     }
@@ -567,6 +570,8 @@ mod tests {
             "text/plain",
             "text/plain;charset=utf-8",
             "STRING",
+            "text/plain;charset=utf-8",
+            "text/plain",
         ]));
         assert_eq!(wanted.len(), 1);
         assert_eq!(wanted[0].read, "text/plain;charset=utf-8");
