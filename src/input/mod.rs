@@ -97,11 +97,13 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ops::ControlFlow,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 pub mod actions;
 pub mod gestures;
+pub mod layout_switch;
 pub mod tablet_emu;
 
 /// Identifies the input backend instance an event came from, used to disambiguate device ids
@@ -346,6 +348,32 @@ impl State {
                             });
                         }
                         self.handle_action(action, &backend_id, &seat, serial, time, pattern, None)
+                    }
+
+                    // WMDE: a layout switch bound to a pair of modifiers, on release (`layout_switch`).
+                    let pairs = layout_switch::pairs(
+                        self.common.config.cosmic_conf.xkb_config.options.as_deref(),
+                    );
+                    if !pairs.is_empty() {
+                        seat.user_data().insert_if_missing_threadsafe(|| {
+                            Mutex::new(layout_switch::Tracker::default())
+                        });
+                        let forward = seat
+                            .user_data()
+                            .get::<Mutex<layout_switch::Tracker>>()
+                            .unwrap()
+                            .lock()
+                            .unwrap()
+                            .key(&pairs, keycode.raw(), state == KeyState::Pressed);
+                        if let Some(forward) = forward {
+                            keyboard.with_xkb_state(self, |mut context| {
+                                if forward {
+                                    context.cycle_next_layout();
+                                } else {
+                                    context.cycle_prev_layout();
+                                }
+                            });
+                        }
                     }
 
                     // If we want to track numlock state so it can be reused on the next boot...

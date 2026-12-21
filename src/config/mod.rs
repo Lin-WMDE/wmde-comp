@@ -773,7 +773,9 @@ pub fn xkb_config_to_wl(config: &XkbConfig) -> WlXkbConfig<'_> {
         model: &config.model,
         layout: &config.layout,
         variant: &config.variant,
-        options: config.options.clone(),
+        // WMDE: the layout switches bound to a pair of modifiers are the compositor's
+        // (`input::layout_switch`), on release; in the keymap they would act on the press.
+        options: crate::input::layout_switch::keymap_options(config.options.as_deref()),
     }
 }
 
