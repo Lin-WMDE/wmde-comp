@@ -1397,11 +1397,11 @@ impl XwmHandler for State {
             SelectionTarget::Clipboard => {
                 // WMDE: the kept copy has no client to ask (`clipboard_keep`).
                 let kept = match current_data_device_selection_userdata(&seat).as_deref() {
-                    Some(SelectionOwner::Kept(kept)) => Some(kept.clone()),
+                    Some(owner @ SelectionOwner::Kept(_)) => Some(owner.clone()),
                     _ => None,
                 };
                 if let Some(kept) = kept {
-                    kept.send(&mime_type, fd);
+                    kept.send_kept(&mime_type, fd);
                 } else if let Err(err) = request_data_device_client_selection(&seat, mime_type, fd)
                 {
                     error!(

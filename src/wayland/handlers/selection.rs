@@ -75,8 +75,8 @@ impl SelectionHandler for State {
         _seat: Seat<State>,
         user_data: &Self::SelectionUserData,
     ) {
-        if let SelectionOwner::Kept(kept) = user_data {
-            kept.send(&mime_type, fd);
+        if let SelectionOwner::Kept(_) = user_data {
+            user_data.send_kept(&mime_type, fd);
             return;
         }
         if let Some(xwm) = self

@@ -19,7 +19,7 @@ use std::{
     fs::File,
     io::Write,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -74,17 +74,34 @@ const PROBE_TYPE: &str = "application/x-wmde-clipboard-probe";
 const READ_PER_WAKE: usize = 1 << 20;
 
 /// Who owns a selection the compositor set: the X11 bridge, or a kept copy.
+///
+/// A kept copy is held weakly: smithay clones this into every offer it makes, and a client that
+/// never destroys its offers would otherwise hold every copy for good. `Keeper::kept` holds it
+/// until a newer copy or a clear.
 #[derive(Debug, Clone)]
 pub enum SelectionOwner {
     Xwm(XwmId),
-    Kept(Arc<KeptCopy>),
+    Kept(Weak<KeptCopy>),
+}
+
+impl SelectionOwner {
+    /// Sends `mime_type` of a kept copy to `fd`; `false` when this is no kept copy.
+    pub fn send_kept(&self, mime_type: &str, fd: OwnedFd) -> bool {
+        let Self::Kept(kept) = self else {
+            return false;
+        };
+        if let Some(kept) = kept.upgrade() {
+            kept.send(mime_type, fd);
+        }
+        true
+    }
 }
 
 impl PartialEq for SelectionOwner {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Xwm(a), Self::Xwm(b)) => a == b,
-            (Self::Kept(a), Self::Kept(b)) => Arc::ptr_eq(a, b),
+            (Self::Kept(a), Self::Kept(b)) => Weak::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -228,6 +245,8 @@ pub struct Keeper {
     capture: Option<Capture>,
     /// `/dev/null`, duplicated for each check: the check consumes a descriptor.
     probe: Option<OwnedFd>,
+    /// The kept copy while it is the selection.
+    kept: Option<Arc<KeptCopy>>,
 }
 
 impl State {
@@ -259,6 +278,7 @@ impl State {
     /// The owner cleared the clipboard itself, or a newer copy came: drop what was read.
     pub fn clipboard_forget(&mut self) {
         self.common.clipboard_keep.generation += 1;
+        self.common.clipboard_keep.kept = None;
         if let Some(capture) = self.common.clipboard_keep.capture.take() {
             for token in capture.readers.into_iter().flatten() {
                 self.common.event_loop_handle.remove(token);
@@ -474,11 +494,14 @@ impl State {
             ?mime_types,
             "Clipboard source gone, the kept copy takes over"
         );
+        let kept = Arc::new(kept);
+        let owner = SelectionOwner::Kept(Arc::downgrade(&kept));
+        self.common.clipboard_keep.kept = Some(kept);
         set_data_device_selection(
             &self.common.display_handle,
             &seat,
             mime_types.clone(),
-            SelectionOwner::Kept(Arc::new(kept)),
+            owner,
         );
         self.clipboard_announce_to_x11(mime_types);
         true
@@ -600,9 +623,12 @@ mod tests {
             data: HashMap::new(),
         });
         assert_eq!(
-            SelectionOwner::Kept(a.clone()),
-            SelectionOwner::Kept(a.clone())
+            SelectionOwner::Kept(Arc::downgrade(&a)),
+            SelectionOwner::Kept(Arc::downgrade(&a))
         );
-        assert_ne!(SelectionOwner::Kept(a), SelectionOwner::Kept(b));
+        assert_ne!(
+            SelectionOwner::Kept(Arc::downgrade(&a)),
+            SelectionOwner::Kept(Arc::downgrade(&b))
+        );
     }
 }
