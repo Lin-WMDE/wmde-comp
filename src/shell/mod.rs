@@ -3135,7 +3135,8 @@ impl Shell {
                 toplevel_enter_output(&window.active_window(), &workspace.output);
                 toplevel_enter_workspace(&window.active_window(), &workspace.handle);
 
-                if workspace.tiling_enabled {
+                // WMDE: a window of one size is never tiled.
+                if workspace.tiling_enabled && !window.has_fixed_size() {
                     workspace.tiling_layer.remap(
                         window.clone(),
                         Some(fullscreen_geometry),
@@ -3796,7 +3797,8 @@ impl Shell {
             ..
         })) = &mut window_state
         {
-            if to_is_tiling && !from_workspace.tiling_enabled {
+            // WMDE: a window of one size is never tiled.
+            if to_is_tiling && !from_workspace.tiling_enabled && !layout::has_fixed_size(window) {
                 *previous = FullscreenRestoreState::Tiling {
                     workspace: *to,
                     state: TilingRestoreData {
@@ -3880,11 +3882,11 @@ impl Shell {
 
         let to_workspace = self.workspaces.space_for_handle_mut(to).unwrap(); // checked above
         let to_mapped = to_workspace.mapped().cloned().collect::<Vec<_>>();
+        // WMDE: a window of one size is never tiled.
+        let tiles = to_workspace.tiling_enabled && !layout::has_fixed_size(window);
 
         let focus_target: KeyboardFocusTarget =
-            if !matches!(window_state, WorkspaceRestoreData::Fullscreen(_))
-                && !to_workspace.tiling_enabled
-            {
+            if !matches!(window_state, WorkspaceRestoreData::Fullscreen(_)) && !tiles {
                 let mapped = CosmicMapped::from(CosmicWindow::new(
                     window.clone(),
                     evlh.clone(),
@@ -3899,9 +3901,7 @@ impl Shell {
                 };
                 to_workspace.floating_layer.map(mapped.clone(), position);
                 mapped.into()
-            } else if !matches!(window_state, WorkspaceRestoreData::Fullscreen(_))
-                && to_workspace.tiling_enabled
-            {
+            } else if !matches!(window_state, WorkspaceRestoreData::Fullscreen(_)) && tiles {
                 let mapped = CosmicMapped::from(CosmicWindow::new(
                     window.clone(),
                     evlh.clone(),
@@ -4088,7 +4088,8 @@ impl Shell {
         };
 
         let to_workspace = self.workspaces.space_for_handle_mut(to).unwrap(); // checked above
-        if !to_workspace.tiling_enabled {
+        // WMDE: a window of one size is never tiled.
+        if !to_workspace.tiling_enabled || mapped.has_fixed_size() {
             let (position, was_maximized, was_snapped) = match &window_state {
                 WorkspaceRestoreData::Floating(data) => (
                     Some(data.position_relative(to_workspace.output.geometry().size.as_logical())),
@@ -5192,6 +5193,15 @@ impl Shell {
         modal: ModalBehavior,
     ) {
         if self.block_by_modal_child(&mapped.active_window(), modal) {
+            return;
+        }
+        // WMDE: every way to maximize a window comes through here, except the keyboard moves,
+        // see `FloatingLayout::move_element`.
+        if mapped.has_fixed_size() {
+            // An X11 window can open with the state already set by its client.
+            if mapped.maximized_state.lock().unwrap().is_none() {
+                mapped.set_maximized(false);
+            }
             return;
         }
         self.unminimize_request(&mapped.active_window(), seat, loop_handle);

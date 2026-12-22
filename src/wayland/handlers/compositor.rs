@@ -386,7 +386,9 @@ impl State {
         {
             let initial_size = if let Some(output) = pending.fullscreen.as_ref() {
                 Some(output.geometry().size.as_logical())
-            } else if pending.maximized {
+            // WMDE: a window of one size is not going to be maximized, see
+            // `Shell::maximize_request`, and a client takes the size it is sent.
+            } else if pending.maximized && !crate::shell::layout::has_fixed_size(&pending.surface) {
                 let active_output = shell.seats.last_active().active_output();
                 let zone = layer_map_for_output(&active_output).non_exclusive_zone();
                 Some(zone.size)

@@ -4,6 +4,7 @@ use cosmic_settings_config::{shortcuts::action::Orientation, window_rules::Appli
 use regex::{Regex, RegexSet};
 use smithay::{
     desktop::WindowSurface,
+    utils::{Logical, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{XdgToplevelSurfaceData, dialog::ToplevelDialogHint},
@@ -53,6 +54,21 @@ pub fn is_dialog(window: &CosmicSurface) -> bool {
     min_size.is_some() && min_size == max_size
 }
 
+/// WMDE: whether the client allows `window` one size only: its minimum and maximum are set and
+/// equal on both axes. Such a window is never maximized, snapped or tiled, all of which would
+/// give it another size.
+///
+/// Narrower than [`is_dialog`], which is also true for a window with a parent, and that one can
+/// be resizable.
+pub fn has_fixed_size(window: &CosmicSurface) -> bool {
+    is_one_size(window.min_size_without_ssd(), window.max_size_without_ssd())
+}
+
+/// A zero is an axis without a limit, so two equal sizes with a zero in them fix one axis only.
+fn is_one_size(min: Option<Size<i32, Logical>>, max: Option<Size<i32, Logical>>) -> bool {
+    min == max && min.is_some_and(|size| size.w > 0 && size.h > 0)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TilingExceptions {
     app_ids: RegexSet,
@@ -99,4 +115,37 @@ pub fn has_floating_exception(exceptions: &TilingExceptions, window: &CosmicSurf
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(w: i32, h: i32) -> Option<Size<i32, Logical>> {
+        Some((w, h).into())
+    }
+
+    #[test]
+    fn equal_limits_on_both_axes_are_one_size() {
+        assert!(is_one_size(size(320, 500), size(320, 500)));
+    }
+
+    #[test]
+    fn a_window_free_on_an_axis_is_not_one_size() {
+        // Equal on one axis, different on the other.
+        assert!(!is_one_size(size(320, 500), size(320, 900)));
+        assert!(!is_one_size(size(320, 500), size(640, 500)));
+        // Equal as a pair, but the zero axis has no limit at all.
+        assert!(!is_one_size(size(320, 0), size(320, 0)));
+        assert!(!is_one_size(size(0, 500), size(0, 500)));
+        // A limit on one side only.
+        assert!(!is_one_size(size(320, 500), size(320, 0)));
+    }
+
+    #[test]
+    fn a_window_without_both_limits_is_not_one_size() {
+        assert!(!is_one_size(None, None));
+        assert!(!is_one_size(size(320, 500), None));
+        assert!(!is_one_size(None, size(320, 500)));
+    }
 }

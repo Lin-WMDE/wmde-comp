@@ -285,7 +285,11 @@ impl XdgShellHandler for State {
                 true,
                 &self.common.event_loop_handle,
                 ModalBehavior::Ignore,
-            )
+            );
+            // WMDE: the protocol promises a configure for every request, a refused one included.
+            if !mapped.is_maximized(true) {
+                surface.send_configure();
+            }
         } else if let Some(pending) = shell
             .pending_windows
             .iter_mut()

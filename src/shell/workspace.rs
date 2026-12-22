@@ -1445,7 +1445,13 @@ impl Workspace {
     ) {
         let mut maximized_windows = Vec::new();
         if tiling {
-            let floating_windows = self.floating_layer.mapped().cloned().collect::<Vec<_>>();
+            // WMDE: a window of one size is never tiled, it stays floating.
+            let floating_windows = self
+                .floating_layer
+                .mapped()
+                .filter(|window| !window.has_fixed_size())
+                .cloned()
+                .collect::<Vec<_>>();
 
             for window in floating_windows.iter().filter(|w| w.is_maximized(false)) {
                 maximized_windows.push((window.clone(), ManagedLayer::Tiling));
@@ -1503,7 +1509,9 @@ impl Workspace {
             if self.tiling_layer.mapped().any(|(m, _)| m == window) {
                 let _ = self.tiling_layer.unmap(window, None);
                 self.floating_layer.map(window.clone(), None);
-            } else if self.floating_layer.mapped().any(|w| w == window) {
+            // WMDE: a window of one size is never tiled.
+            } else if self.floating_layer.mapped().any(|w| w == window) && !window.has_fixed_size()
+            {
                 let focus_stack = self.focus_stack.get(seat);
                 self.floating_layer.unmap(window, None);
                 self.tiling_layer

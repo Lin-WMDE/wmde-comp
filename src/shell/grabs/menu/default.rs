@@ -251,6 +251,16 @@ pub fn window_items(
     let sticky_clone = window.clone();
     let close_clone = window.clone();
 
+    // WMDE: what a window of one size cannot do is greyed out; what it is already in, it can
+    // still leave.
+    let fixed_size = window.has_fixed_size();
+    let is_maximized = window.is_maximized(false);
+    let possible_resizes = if fixed_size && !is_tiled {
+        ResizeEdge::empty()
+    } else {
+        possible_resizes
+    };
+
     [
         (!is_stacked).then_some(
             Item::new(fl!("window-menu-stack"), move |handle| {
@@ -294,7 +304,8 @@ pub fn window_items(
                 });
             })
             .shortcut(config.shortcut_for_action(&Action::Maximize))
-            .toggled(window.is_maximized(false)),
+            .toggled(is_maximized)
+            .disabled(fixed_size && !is_maximized),
         ),
         Some(
             Item::new(fl!("window-menu-fullscreen"), move |handle| {
@@ -329,7 +340,8 @@ pub fn window_items(
                 });
             })
             .shortcut(config.shortcut_for_action(&Action::ToggleWindowFloating))
-            .toggled(!is_tiled),
+            .toggled(!is_tiled)
+            .disabled(fixed_size && !is_tiled),
         ),
         Some(Item::Separator),
         // TODO: Where to save?

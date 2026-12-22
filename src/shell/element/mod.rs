@@ -516,6 +516,13 @@ impl CosmicMapped {
         }
     }
 
+    /// WMDE: see [`layout::has_fixed_size`](crate::shell::layout::has_fixed_size). One such tab
+    /// is enough for a stack: every tab gets the size of the stack.
+    pub fn has_fixed_size(&self) -> bool {
+        self.windows()
+            .any(|(window, _)| crate::shell::layout::has_fixed_size(&window))
+    }
+
     pub fn set_bounds(&self, size: impl Into<Option<Size<i32, Logical>>>) {
         let size = size.into();
         for (surface, _) in self.windows() {

@@ -1210,6 +1210,8 @@ impl FloatingLayout {
                 self.map_internal(mapped.clone(), position.map(PointExt::as_local), None, None);
                 MoveResult::ShiftFocus(KeyboardFocusTarget::Element(mapped))
             }
+            // WMDE: the moves snap and maximize, a window of one size takes neither.
+            StackMoveResult::Default if element.has_fixed_size() => MoveResult::Done,
             StackMoveResult::Default => {
                 let mut tiled_state = element.floating_tiled.lock().unwrap();
 

@@ -140,6 +140,9 @@ pub struct MoveGrabState {
     indicator_thickness: u8,
     start: Instant,
     previous: ManagedLayer,
+    // WMDE: the window has one size only (`layout::has_fixed_size`). It gets neither the edge
+    // zones nor the layout strip, and it does not join a stack: a tab takes the size of its stack.
+    fixed_size: bool,
     snapping_zone: Option<SnappingZone>,
     // WMDE: the layout strip shown while the pointer is at the top edge, and the cell it is
     // currently over. `snap_pick` takes precedence over `snapping_zone` on release.
@@ -675,7 +678,7 @@ impl MoveGrab {
             // whatever it holds would be left standing. Suppressing the source is right on both.
             // This reads the pick of the previous motion, one event of lag that no one can see,
             // and the drop itself never depends on it.
-            let indicator_location = if grab_state.snap_pick.is_some() {
+            let indicator_location = if grab_state.snap_pick.is_some() || grab_state.fixed_size {
                 None
             } else {
                 shell.stacking_indicator(&current_output, self.previous)
@@ -698,7 +701,7 @@ impl MoveGrab {
             // WMDE: the layout strip. It drops down once the pointer reaches the top edge and
             // stays for as long as the pointer is over it, so it can be aimed at; leaving both
             // the reveal band and the strip itself puts the plain edge zones back in charge.
-            if grab_state.previous == ManagedLayer::Floating {
+            if grab_state.previous == ManagedLayer::Floating && !grab_state.fixed_size {
                 let local = location
                     .as_global()
                     .to_local(&current_output)
@@ -742,7 +745,7 @@ impl MoveGrab {
             }
 
             // Check for overlapping with zones
-            if grab_state.previous == ManagedLayer::Floating {
+            if grab_state.previous == ManagedLayer::Floating && !grab_state.fixed_size {
                 let output_geometry = current_output.geometry().to_local(&current_output);
                 grab_state.snapping_zone = [
                     SnappingZone::Maximize,
@@ -1155,6 +1158,7 @@ impl MoveGrab {
             snap_pick: None,
             stacking_indicator: None,
             snapping_zone: None,
+            fixed_size: window.has_fixed_size(),
             previous: previous_layer,
             location: start_data.location(),
             cursor_output: cursor_output.clone(),
@@ -1321,6 +1325,9 @@ impl Drop for MoveGrab {
                                 .get_mut(&output)
                                 .or(workspaces.backup_set.as_mut())
                             {
+                                if grab_state.fixed_size {
+                                    set.sticky_layer.update_pointer_position(None);
+                                }
                                 let (window, location) = set.sticky_layer.drop_window(
                                     grab_state.window,
                                     window_location.to_local(&output),
@@ -1357,7 +1364,8 @@ impl Drop for MoveGrab {
                             // stack and return the stack - and the snap below would then apply to
                             // the whole stack instead of the window being dragged. With the hover
                             // cleared `drop_window` maps and returns the dragged window itself.
-                            if grab_state.snap_pick.is_some() {
+                            // A window of one size joins no stack at all.
+                            if grab_state.snap_pick.is_some() || grab_state.fixed_size {
                                 workspace.floating_layer.update_pointer_position(None);
                             }
 
