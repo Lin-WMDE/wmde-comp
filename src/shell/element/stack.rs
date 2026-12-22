@@ -79,8 +79,8 @@ use smithay::{
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{
-        Buffer, IsAlive, Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform,
-        user_data::UserDataMap,
+        Buffer, IsAlive, Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Serial, Size,
+        Transform, user_data::UserDataMap,
     },
     wayland::seat::WaylandFocus,
 };
@@ -153,12 +153,14 @@ impl CosmicStackInternal {
             .as_ref()
             .is_none_or(|previous| self.windows[self.active] != *previous)
         {
+            // WMDE: a window that has left the stack still holds the keyboard until told otherwise.
             if let Some(window) = self
                 .previous_keyboard
                 .take()
-                .and_then(|prev| self.windows.iter().find(|w| **w == prev))
+                .and_then(|prev| prev.upgrade())
+                .filter(IsAlive::alive)
             {
-                KeyboardTarget::leave(window, seat, data, serial);
+                KeyboardTarget::leave(&window, seat, data, serial);
             }
             KeyboardTarget::enter(
                 &self.windows[self.active],
@@ -509,6 +511,30 @@ impl CosmicStack {
         self.0
             .resize(Size::from((self.active().geometry().size.w, TAB_HEIGHT)));
         self.0.force_redraw()
+    }
+
+    /// WMDE: gives the keyboard of a focused stack to its active window, if another one still has
+    /// it. For the seat the focus stays on the stack when a tab is opened, closed or switched, so
+    /// without this the new active window gets the keyboard only with the next key press and
+    /// looks inactive until then. `modifiers` carry the keyboard layout too.
+    pub fn refresh_keyboard_focus(
+        &self,
+        seat: &Seat<State>,
+        data: &mut State,
+        modifiers: ModifiersState,
+    ) {
+        self.0.with_program(|p| {
+            let up_to_date = p
+                .previous_keyboard
+                .as_ref()
+                .is_some_and(|previous| p.windows[p.active] == *previous);
+            if p.group_focused || up_to_date {
+                return;
+            }
+            let serial = SERIAL_COUNTER.next_serial();
+            p.keyboard_leave_if_previous(seat, data, serial);
+            KeyboardTarget::modifiers(&p.windows[p.active], seat, data, modifiers, serial);
+        });
     }
 
     pub fn set_tiled(&self, tiled: bool) {

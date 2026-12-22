@@ -729,6 +729,13 @@ impl Common {
                     .and_then(|s| state.common.display_handle.get_client(s.id()).ok());
                 set_data_device_focus(&state.common.display_handle, seat, client.clone());
                 set_primary_focus(&state.common.display_handle, seat, client);
+
+                // WMDE: the keyboard follows the active element of a stack as well.
+                if let Some(KeyboardFocusTarget::Element(mapped)) = &focus
+                    && let Some(stack) = mapped.stack_ref()
+                {
+                    stack.refresh_keyboard_focus(seat, state, keyboard.modifier_state());
+                }
             }
         }
 
