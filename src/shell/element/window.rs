@@ -214,6 +214,44 @@ fn backdrop_corner_radii(
     ]
 }
 
+/// WMDE: the backdrop under a client-decorated `window` at `geo` that asked for a background
+/// effect (ext_background_effect_v1) - our libcosmic apps do, for the whole window, while the
+/// backdrop is on, and leave transparent only what should show it: the title bar. As in Windows 11
+/// the backdrop is the window's, not the title bar's, so the compositor never needs to know where
+/// the client put its header. `radii` are the ones the window is clipped with.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn client_backdrop<R: AsGlowRenderer>(
+    renderer: &mut R,
+    id: &RendererId,
+    window: &CosmicSurface,
+    geo: Rectangle<f64, Logical>,
+    scale: Scale<f64>,
+    radii: [u8; 4],
+    active: bool,
+    alpha: f32,
+    theme: &cosmic::Theme,
+) -> Option<BackdropElement> {
+    let region = with_states(&*window.wl_surface()?, |states| {
+        states
+            .cached_state
+            .get::<ComputedBlurRegionCachedState>()
+            .current()
+            .blur_region
+            .clone()
+    })?;
+    // The region is relative to the window geometry, as the blur reads it. Clients ask for
+    // "everything" with i32::MAX sizes, so it is merged in f64 and clamped to the window.
+    let bounds = region
+        .into_iter()
+        .map(|rect| rect.to_f64())
+        .reduce(|a, b| a.merge(b))?;
+    let area = Rectangle::new(geo.loc + bounds.loc, bounds.size).intersection(geo)?;
+    // Round a corner only where the backdrop reaches that corner of the window; elsewhere it is
+    // hidden under the window.
+    let radii = backdrop_corner_radii(area, geo, radii);
+    backdrop::element(renderer, id, area, scale, radii, active, alpha, theme)
+}
+
 impl CosmicWindow {
     pub fn new(
         window: impl Into<CosmicSurface>,
@@ -610,55 +648,24 @@ impl CosmicWindow {
             );
         });
 
-        // WMDE: the backdrop under a client-decorated window that asked for a background effect
-        // (ext_background_effect_v1) - our libcosmic apps do, for the whole window, while the backdrop is
-        // on, and leave transparent only what should show it: the title bar. As in Windows 11
-        // the backdrop is the window's, not the title bar's, so the compositor never needs to
-        // know where the client put its header. Pushed below the window's own elements.
+        // WMDE: below the window's own elements, see `client_backdrop`.
         if !has_ssd && backdrop::enabled() {
-            let (region, id, active, theme) = self.0.with_program(|p| {
-                (
-                    p.window.wl_surface().and_then(|surface| {
-                        with_states(&surface, |states| {
-                            states
-                                .cached_state
-                                .get::<ComputedBlurRegionCachedState>()
-                                .current()
-                                .blur_region
-                                .clone()
-                        })
-                    }),
-                    p.backdrop_id.clone(),
+            let radii = if is_maximized { [0; 4] } else { radii };
+            let backdrop = self.0.with_program(|p| {
+                client_backdrop(
+                    renderer,
+                    &p.backdrop_id,
+                    &p.window,
+                    geo,
+                    scale,
+                    radii,
                     p.activated,
-                    p.theme.clone(),
+                    alpha,
+                    &p.theme,
                 )
             });
-            // The region is relative to the window geometry, as the blur reads it. Clients ask
-            // for "everything" with i32::MAX sizes, so it is merged in f64 and clamped to the
-            // window.
-            let backdrop = region
-                .and_then(|rects| {
-                    rects
-                        .into_iter()
-                        .map(|rect| rect.to_f64())
-                        .reduce(|a, b| a.merge(b))
-                })
-                .and_then(|bounds| {
-                    Rectangle::new(geo.loc + bounds.loc, bounds.size).intersection(geo)
-                });
-            if let Some(backdrop) = backdrop {
-                // Round a corner only where the backdrop reaches that corner of the window,
-                // which is clipped with the same radii; elsewhere it is hidden under the window.
-                let radii = if is_maximized {
-                    [0; 4]
-                } else {
-                    backdrop_corner_radii(backdrop, geo, radii)
-                };
-                if let Some(elem) =
-                    backdrop::element(renderer, &id, backdrop, scale, radii, active, alpha, &theme)
-                {
-                    push_below(CosmicWindowRenderElement::Backdrop(elem));
-                }
+            if let Some(elem) = backdrop {
+                push_below(CosmicWindowRenderElement::Backdrop(elem));
             }
         }
 

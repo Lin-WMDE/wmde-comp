@@ -1,8 +1,12 @@
-use super::window::{Focus, RESIZE_BORDER};
+use super::window::{Focus, RESIZE_BORDER, client_backdrop};
 use crate::{
     backend::render::{
-        IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
-        shadow::ShadowShader, wayland::SurfaceRenderElement,
+        IndicatorShader, Key, Usage,
+        backdrop::{self, BackdropElement},
+        cursor::CursorState,
+        element::AsGlowRenderer,
+        shadow::ShadowShader,
+        wayland::SurfaceRenderElement,
     },
     hooks::{Decorations, HOOKS},
     shell::{
@@ -130,6 +134,8 @@ pub struct CosmicStackInternal {
     tiled: bool,
     theme: cosmic::Theme,
     appearance_conf: AppearanceConfig,
+    /// WMDE: render element id of the backdrop under the active window.
+    backdrop_id: RendererId,
 }
 
 impl CosmicStackInternal {
@@ -167,6 +173,14 @@ impl CosmicStackInternal {
 }
 
 pub const TAB_HEIGHT: i32 = 24;
+
+/// WMDE: the active window inside a stack at `stack`: everything under the tab bar.
+fn below_tabs(mut stack: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let tabs = (TAB_HEIGHT as f64).min(stack.size.h);
+    stack.loc.y += tabs;
+    stack.size.h -= tabs;
+    stack
+}
 
 #[derive(Debug, Clone)]
 pub enum MoveResult {
@@ -212,6 +226,7 @@ impl CosmicStack {
                 tiled: false,
                 theme: theme.clone(),
                 appearance_conf: appearance,
+                backdrop_id: RendererId::new(),
             },
             (width, TAB_HEIGHT),
             handle,
@@ -726,7 +741,10 @@ impl CosmicStack {
         let stack_loc = location + geometry.loc;
         let window_loc = location + Point::from((0, (TAB_HEIGHT as f64 * scale.y) as i32));
         let frosted = self.0.with_program(|p| {
-            if p.theme.cosmic().frosted_windows {
+            // WMDE: with the backdrop on, it replaces the live blur, as in `CosmicWindow`.
+            if backdrop::enabled() {
+                0
+            } else if p.theme.cosmic().frosted_windows {
                 (p.theme.cosmic().frosted as u8 + 1) as usize
             } else {
                 0
@@ -791,6 +809,24 @@ impl CosmicStack {
                 &mut |elem| push_above(elem.into()),
                 Some(&mut |elem| push_below(elem.into())),
             );
+
+            // WMDE: a window leaves its title bar transparent for the backdrop in a stack too.
+            if backdrop::enabled() {
+                let backdrop = client_backdrop(
+                    renderer,
+                    &p.backdrop_id,
+                    &p.windows[p.active],
+                    below_tabs(geo),
+                    scale,
+                    radii.unwrap_or([0; 4]),
+                    p.activated,
+                    alpha,
+                    &p.theme,
+                );
+                if let Some(elem) = backdrop {
+                    push_below(CosmicStackRenderElement::Backdrop(elem));
+                }
+            }
         });
 
         self.0.push_render_elements(
@@ -1958,6 +1994,7 @@ pub enum CosmicStackRenderElement<R: Renderer + ImportAll + ImportMem> {
     Shadow(PixelShaderElement),
     Border(PixelShaderElement),
     Window(SurfaceRenderElement<R>),
+    Backdrop(BackdropElement),
 }
 
 impl<R: Renderer + ImportAll + ImportMem> From<IcedRenderElement<R>>
@@ -1987,6 +2024,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.id(),
             CosmicStackRenderElement::Border(elem) => elem.id(),
             CosmicStackRenderElement::Window(elem) => elem.id(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.id(),
         }
     }
 
@@ -1996,6 +2034,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.current_commit(),
             CosmicStackRenderElement::Border(elem) => elem.current_commit(),
             CosmicStackRenderElement::Window(elem) => elem.current_commit(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.current_commit(),
         }
     }
 
@@ -2005,6 +2044,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.src(),
             CosmicStackRenderElement::Border(elem) => elem.src(),
             CosmicStackRenderElement::Window(elem) => elem.src(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.src(),
         }
     }
 
@@ -2014,6 +2054,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.geometry(scale),
             CosmicStackRenderElement::Border(elem) => elem.geometry(scale),
             CosmicStackRenderElement::Window(elem) => elem.geometry(scale),
+            CosmicStackRenderElement::Backdrop(elem) => elem.geometry(scale),
         }
     }
 
@@ -2023,6 +2064,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.location(scale),
             CosmicStackRenderElement::Border(elem) => elem.location(scale),
             CosmicStackRenderElement::Window(elem) => elem.location(scale),
+            CosmicStackRenderElement::Backdrop(elem) => elem.location(scale),
         }
     }
 
@@ -2032,6 +2074,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.transform(),
             CosmicStackRenderElement::Border(elem) => elem.transform(),
             CosmicStackRenderElement::Window(elem) => elem.transform(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.transform(),
         }
     }
 
@@ -2045,6 +2088,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.damage_since(scale, commit),
             CosmicStackRenderElement::Border(elem) => elem.damage_since(scale, commit),
             CosmicStackRenderElement::Window(elem) => elem.damage_since(scale, commit),
+            CosmicStackRenderElement::Backdrop(elem) => elem.damage_since(scale, commit),
         }
     }
 
@@ -2054,6 +2098,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.opaque_regions(scale),
             CosmicStackRenderElement::Border(elem) => elem.opaque_regions(scale),
             CosmicStackRenderElement::Window(elem) => elem.opaque_regions(scale),
+            CosmicStackRenderElement::Backdrop(elem) => elem.opaque_regions(scale),
         }
     }
 
@@ -2063,6 +2108,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.alpha(),
             CosmicStackRenderElement::Border(elem) => elem.alpha(),
             CosmicStackRenderElement::Window(elem) => elem.alpha(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.alpha(),
         }
     }
 
@@ -2072,6 +2118,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.kind(),
             CosmicStackRenderElement::Border(elem) => elem.kind(),
             CosmicStackRenderElement::Window(elem) => elem.kind(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.kind(),
         }
     }
 
@@ -2081,6 +2128,7 @@ where
             CosmicStackRenderElement::Shadow(elem) => elem.is_framebuffer_effect(),
             CosmicStackRenderElement::Border(elem) => elem.is_framebuffer_effect(),
             CosmicStackRenderElement::Window(elem) => elem.is_framebuffer_effect(),
+            CosmicStackRenderElement::Backdrop(elem) => elem.is_framebuffer_effect(),
         }
     }
 }
@@ -2118,6 +2166,16 @@ where
             CosmicStackRenderElement::Window(elem) => {
                 elem.draw(frame, src, dst, damage, opaque_regions, cache)
             }
+            CosmicStackRenderElement::Backdrop(elem) => RenderElement::<GlowRenderer>::draw(
+                elem,
+                R::glow_frame_mut(frame),
+                src,
+                dst,
+                damage,
+                opaque_regions,
+                cache,
+            )
+            .map_err(R::from_gles_error),
         }
     }
 
@@ -2128,6 +2186,9 @@ where
                 elem.underlying_storage(renderer.glow_renderer_mut())
             }
             CosmicStackRenderElement::Window(elem) => elem.underlying_storage(renderer),
+            CosmicStackRenderElement::Backdrop(elem) => {
+                elem.underlying_storage(renderer.glow_renderer_mut())
+            }
         }
     }
 
@@ -2155,6 +2216,41 @@ where
             CosmicStackRenderElement::Window(elem) => {
                 elem.capture_framebuffer(frame, src, dst, cache)
             }
+            CosmicStackRenderElement::Backdrop(elem) => {
+                RenderElement::<GlowRenderer>::capture_framebuffer(
+                    elem,
+                    R::glow_frame_mut(frame),
+                    src,
+                    dst,
+                    cache,
+                )
+                .map_err(R::from_gles_error)
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rectangle<f64, Logical> {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn the_window_of_a_stack_starts_under_the_tabs() {
+        assert_eq!(
+            below_tabs(rect(144.0, 178.0, 1023.0, 711.0)),
+            rect(144.0, 202.0, 1023.0, 687.0)
+        );
+    }
+
+    #[test]
+    fn a_stack_squeezed_below_its_tabs_has_no_window_area() {
+        assert_eq!(
+            below_tabs(rect(0.0, 0.0, 200.0, 10.0)),
+            rect(0.0, 10.0, 200.0, 0.0)
+        );
     }
 }
