@@ -15,6 +15,8 @@
 //! the popup of an applet and the panel under it are one client, and the slider would lose the
 //! drag over the panel.
 
+use std::cell::Cell;
+
 use smithay::{
     backend::input::ButtonState,
     desktop::{PopupGrab, PopupPointerGrab},
@@ -44,15 +46,21 @@ pub struct HeldPopupPointerGrab {
     pressed_in_popup: bool,
     /// What was under the cursor at the last motion, if a held button kept the focus from it.
     withheld: Option<Option<Focus>>,
+    /// Whether the grab of another popup takes over from this one.
+    replaced: Cell<bool>,
 }
 
 impl HeldPopupPointerGrab {
+    /// The grab to put on `pointer` in place of whatever it holds: a popup grab it already has
+    /// is told that it is being replaced.
     pub fn new(popup: &PopupGrab<State>, pointer: &PointerHandle<State>) -> Self {
         // A nested popup replaces the grab of its parent, possibly in the middle of a drag.
         let previous = pointer
             .with_grab(|_, grab| {
-                grab.downcast_ref::<Self>()
-                    .map(|grab| (grab.pressed_in_popup, grab.withheld.clone()))
+                grab.downcast_ref::<Self>().map(|grab| {
+                    grab.replaced.set(true);
+                    (grab.pressed_in_popup, grab.withheld.clone())
+                })
             })
             .flatten();
         let (pressed_in_popup, withheld) = previous.unwrap_or_else(|| {
@@ -64,6 +72,7 @@ impl HeldPopupPointerGrab {
             popup: popup.clone(),
             pressed_in_popup,
             withheld,
+            replaced: Cell::new(false),
         }
     }
 
@@ -248,7 +257,12 @@ impl PointerGrab<State> for HeldPopupPointerGrab {
     }
 
     fn unset(&mut self, data: &mut State) {
-        self.inner.unset(data);
+        // This takes the keyboard grab of our serial away. A submenu opened by hovering comes with
+        // the serial of its menu, and by now that grab is the one of the submenu: without it Esc
+        // went to the client, which closed the submenu alone.
+        if !self.replaced.get() {
+            self.inner.unset(data);
+        }
     }
 }
 

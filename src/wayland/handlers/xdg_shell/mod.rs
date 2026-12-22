@@ -134,15 +134,24 @@ impl XdgShellHandler for State {
             let ret = self.common.popups.grab_popup(target, kind, &seat, serial);
             match ret {
                 Ok(mut grab) => {
-                    if let Some(keyboard) = seat.get_keyboard()
-                        && keyboard.is_grabbed()
-                        && !(keyboard.has_grab(serial)
-                            || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
-                    {
-                        // WMDE: a refused grab dismisses the menu with no trace otherwise.
-                        tracing::warn!("Popup grab refused: the keyboard holds another grab");
-                        grab.ungrab(PopupUngrabStrategy::All);
-                        return;
+                    if let Some(keyboard) = seat.get_keyboard() {
+                        if keyboard.is_grabbed()
+                            && !(keyboard.has_grab(serial)
+                                || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
+                        {
+                            // WMDE: a refused grab dismisses the menu with no trace otherwise.
+                            tracing::warn!("Popup grab refused: the keyboard holds another grab");
+                            grab.ungrab(PopupUngrabStrategy::All);
+                            return;
+                        }
+                        Shell::set_focus(
+                            self,
+                            grab.current_grab().as_ref(),
+                            &seat,
+                            Some(serial),
+                            false,
+                        );
+                        keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
                     }
 
                     if let Some(pointer) = seat.get_pointer() {
@@ -160,21 +169,6 @@ impl XdgShellHandler for State {
                         // WMDE: not smithay's `PopupPointerGrab`, see `popup_grab`.
                         let pointer_grab = HeldPopupPointerGrab::new(&grab, &pointer);
                         pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
-                    }
-
-                    // WMDE: the keyboard after the pointer. The pointer grab of the parent popup
-                    // takes the keyboard grab of its serial away when it is replaced, and a
-                    // submenu opened by hovering comes with the serial of the menu: set first,
-                    // the new keyboard grab was lost, and Esc went to the client.
-                    if let Some(keyboard) = seat.get_keyboard() {
-                        Shell::set_focus(
-                            self,
-                            grab.current_grab().as_ref(),
-                            &seat,
-                            Some(serial),
-                            false,
-                        );
-                        keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
                     }
 
                     seat.user_data()
