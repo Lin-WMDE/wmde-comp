@@ -5443,6 +5443,10 @@ impl Shell {
         seat: &Seat<State>,
         window: &CosmicMapped,
     ) -> Option<KeyboardFocusTarget> {
+        if !window.can_toggle_stacking() {
+            return None;
+        }
+
         if let Some(set) = self
             .workspaces
             .sets
@@ -5488,6 +5492,10 @@ impl Shell {
 
         let maybe_window = workspace.focus_stack.get(seat).iter().next().cloned();
         if let Some(FocusTarget::Window(window)) = maybe_window {
+            if !window.can_toggle_stacking() {
+                return None;
+            }
+
             let was_maximized = window.is_maximized(false);
             if was_maximized {
                 workspace.unmaximize_request(&window);

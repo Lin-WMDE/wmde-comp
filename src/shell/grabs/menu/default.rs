@@ -267,7 +267,8 @@ pub fn window_items(
                 let mapped = stack_clone.clone();
                 let _ = handle.insert_idle(move |state| toggle_stacking(state, &mapped));
             })
-            .shortcut(config.shortcut_for_action(&Action::ToggleStacking)),
+            .shortcut(config.shortcut_for_action(&Action::ToggleStacking))
+            .disabled(!window.can_toggle_stacking()),
         ),
         is_stacked.then_some(
             Item::new(fl!("window-menu-unstack-all"), move |handle| {

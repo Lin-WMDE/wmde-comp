@@ -523,6 +523,11 @@ impl CosmicMapped {
             .any(|(window, _)| crate::shell::layout::has_fixed_size(&window))
     }
 
+    /// WMDE: see [`layout::can_toggle_stacking`](crate::shell::layout::can_toggle_stacking).
+    pub fn can_toggle_stacking(&self) -> bool {
+        crate::shell::layout::can_toggle_stacking(self.is_stack(), self.has_fixed_size())
+    }
+
     pub fn set_bounds(&self, size: impl Into<Option<Size<i32, Logical>>>) {
         let size = size.into();
         for (surface, _) in self.windows() {

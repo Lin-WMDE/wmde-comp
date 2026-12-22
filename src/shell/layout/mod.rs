@@ -69,6 +69,12 @@ fn is_one_size(min: Option<Size<i32, Logical>>, max: Option<Size<i32, Logical>>)
     min == max && min.is_some_and(|size| size.w > 0 && size.h > 0)
 }
 
+/// WMDE: whether stacking can be toggled. The tab bar takes its height out of the window, so one
+/// of one size does not become a stack; a stack is always free to come apart.
+pub fn can_toggle_stacking(is_stack: bool, fixed_size: bool) -> bool {
+    is_stack || !fixed_size
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TilingExceptions {
     app_ids: RegexSet,
@@ -147,5 +153,13 @@ mod tests {
         assert!(!is_one_size(None, None));
         assert!(!is_one_size(size(320, 500), None));
         assert!(!is_one_size(None, size(320, 500)));
+    }
+
+    #[test]
+    fn a_window_of_one_size_leaves_a_stack_but_makes_none() {
+        assert!(!can_toggle_stacking(false, true));
+        assert!(can_toggle_stacking(true, true));
+        assert!(can_toggle_stacking(false, false));
+        assert!(can_toggle_stacking(true, false));
     }
 }

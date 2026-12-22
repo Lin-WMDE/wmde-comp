@@ -111,6 +111,17 @@ impl SeatMovePendingState {
 
 const RESCALE_ANIMATION_DURATION: f64 = 150.0;
 
+/// WMDE: where a dropped window of one size lands. The drop at the top edge that maximizes any
+/// other window leaves this one where it was released, its title bar above the screen or under
+/// the panel, so it comes down to the top of the work area.
+fn below_top_edge(
+    mut location: Point<i32, Global>,
+    work_area: Rectangle<i32, Global>,
+) -> Point<i32, Global> {
+    location.y = location.y.max(work_area.loc.y);
+    location
+}
+
 /// WMDE: a window dragged out of a snap or out of maximized gets its pre-snap size back the
 /// moment the drag starts. Drawn as is, it jumps; this eases the drawn rectangle from where the
 /// window sat to its restored size under the pointer, the way snapping into a cell eases in
@@ -1273,13 +1284,13 @@ impl Drop for MoveGrab {
                     // position is taken as given - `FloatingLayout::map_internal` only computes
                     // one when none is passed. Pull the window into the work area of the output
                     // it is actually landing on, or the drop puts it fully off-screen.
+                    let work_area = {
+                        let layers = layer_map_for_output(&output);
+                        layers.non_exclusive_zone()
+                    }
+                    .as_local()
+                    .to_global(&output);
                     if relocated {
-                        let work_area = {
-                            let layers = layer_map_for_output(&output);
-                            layers.non_exclusive_zone()
-                        }
-                        .as_local()
-                        .to_global(&output);
                         let size = grab_state.window.geometry().size.as_global();
                         // The upper bound is floored at the lower one: a window larger than the
                         // work area pins to its top left corner instead of tripping `clamp`.
@@ -1291,6 +1302,9 @@ impl Drop for MoveGrab {
                             work_area.loc.y,
                             (work_area.loc.y + work_area.size.h - size.h).max(work_area.loc.y),
                         );
+                    }
+                    if grab_state.fixed_size {
+                        window_location = below_top_edge(window_location, work_area);
                     }
 
                     for old_output in window_outputs.iter().filter(|o| *o != &output) {
@@ -1516,5 +1530,44 @@ impl Drop for MoveGrab {
                 )
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work_area(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Global> {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn a_title_bar_above_the_screen_comes_back() {
+        let landed = below_top_edge((700, -19).into(), work_area(0, 0, 1920, 1032));
+        assert_eq!(landed, (700, 0).into());
+    }
+
+    #[test]
+    fn a_title_bar_under_a_top_panel_comes_out() {
+        let area = work_area(0, 48, 1920, 1032);
+        assert_eq!(below_top_edge((700, -19).into(), area), (700, 48).into());
+        assert_eq!(below_top_edge((700, 30).into(), area), (700, 48).into());
+    }
+
+    #[test]
+    fn the_top_edge_is_the_one_of_the_output() {
+        let area = work_area(0, 1080, 1920, 1032);
+        assert_eq!(below_top_edge((700, 1061).into(), area), (700, 1080).into());
+    }
+
+    #[test]
+    fn a_window_below_the_top_edge_stays_where_it_was_dropped() {
+        let area = work_area(0, 48, 1920, 1032);
+        // Hanging out over the other three edges is left alone.
+        assert_eq!(below_top_edge((-200, 48).into(), area), (-200, 48).into());
+        assert_eq!(
+            below_top_edge((1800, 1000).into(), area),
+            (1800, 1000).into()
+        );
     }
 }
