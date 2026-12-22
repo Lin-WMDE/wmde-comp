@@ -56,7 +56,7 @@ use cosmic_comp_config::{
     output::comp::{
         OutputConfig, OutputInfo, OutputState, OutputsConfig, TransformDef, load_outputs,
     },
-    workspace::WorkspaceConfig,
+    workspace::{WorkspaceConfig, WorkspaceLayout},
 };
 pub use key_bindings::{Action, PrivateAction};
 use types::WlXkbConfig;
@@ -418,7 +418,11 @@ impl Config {
     }
 
     pub fn shortcut_for_action(&self, action: &shortcuts::Action) -> Option<String> {
-        self.shortcuts.shortcut_for_action(action)
+        working_shortcut(
+            &self.shortcuts,
+            action,
+            self.cosmic_conf.workspaces.workspace_layout,
+        )
     }
 
     pub fn read_outputs(
@@ -1151,6 +1155,42 @@ fn follow_preferred_mode(output: &Output, config: &mut OutputConfig) {
     }
 }
 
+/// WMDE: the shortcut a menu shows for `action`: the first one that does something. The defaults
+/// bind the workspace actions to all four arrows, and `State::handle_shortcut_action` ignores the
+/// two that point across `layout`.
+fn working_shortcut(
+    shortcuts: &Shortcuts,
+    action: &shortcuts::Action,
+    layout: WorkspaceLayout,
+) -> Option<String> {
+    use shortcuts::action::{Action, Direction};
+
+    let along_workspaces = matches!(
+        action,
+        Action::NextWorkspace
+            | Action::PreviousWorkspace
+            | Action::MoveToNextWorkspace
+            | Action::MoveToPreviousWorkspace
+            | Action::SendToNextWorkspace
+            | Action::SendToPreviousWorkspace
+    );
+    let ignored = |binding: &shortcuts::Binding| {
+        along_workspaces
+            && binding.inferred_direction().is_some_and(|direction| {
+                let layout_of_arrow = match direction {
+                    Direction::Left | Direction::Right => WorkspaceLayout::Horizontal,
+                    Direction::Up | Direction::Down => WorkspaceLayout::Vertical,
+                };
+                layout_of_arrow != layout
+            })
+    };
+
+    shortcuts
+        .shortcuts(action)
+        .find(|binding| !ignored(binding))
+        .map(|binding| binding.to_string())
+}
+
 #[cfg(test)]
 mod follow_preferred_mode_tests {
     use super::*;
@@ -1205,6 +1245,8 @@ mod follow_preferred_mode_tests {
 
 #[cfg(test)]
 mod shipped_keybindings_tests {
+    use super::working_shortcut;
+    use cosmic_comp_config::workspace::WorkspaceLayout;
     use cosmic_settings_config::shortcuts::{Action, Binding, Modifiers, Shortcuts};
     use xkbcommon::xkb::Keysym;
 
@@ -1222,5 +1264,59 @@ mod shipped_keybindings_tests {
         // Settings shows the key only when the binding counts as set.
         assert!(key.is_set());
         assert_eq!(key.to_string(), "XF86Calculator");
+    }
+
+    /// What a menu shows for `action` with the shipped map and `own` bindings of the user in it.
+    fn shown(own: &[Binding], action: Action, layout: WorkspaceLayout) -> Option<String> {
+        let mut map: Shortcuts = ron::from_str(include_str!("../../data/keybindings.ron")).unwrap();
+        map.0
+            .extend(own.iter().map(|binding| (binding.clone(), action.clone())));
+        working_shortcut(&map, &action, layout)
+    }
+
+    #[test]
+    fn a_menu_shows_the_arrows_that_run_along_the_workspaces() {
+        for (layout, next, previous) in [
+            (WorkspaceLayout::Vertical, "Down", "Up"),
+            (WorkspaceLayout::Horizontal, "Right", "Left"),
+        ] {
+            for (action, arrow) in [
+                (Action::MoveToNextWorkspace, next),
+                (Action::MoveToPreviousWorkspace, previous),
+            ] {
+                assert_eq!(
+                    shown(&[], action, layout),
+                    Some(format!("Super+Ctrl+Shift+{arrow}"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_better_shortcut_across_the_workspaces_gives_way_to_a_working_one() {
+        // Fewer modifiers than the shipped ones, so each of these would come first.
+        let shown = |key| {
+            shown(
+                &[Binding::new(Modifiers::new().logo().alt(), Some(key))],
+                Action::MoveToNextWorkspace,
+                WorkspaceLayout::Vertical,
+            )
+        };
+
+        assert_eq!(shown(Keysym::Down), Some("Super+Alt+Down".to_owned()));
+        assert_eq!(
+            shown(Keysym::Right),
+            Some("Super+Ctrl+Shift+Down".to_owned())
+        );
+    }
+
+    #[test]
+    fn arrows_of_other_actions_are_shown_as_they_are() {
+        for layout in [WorkspaceLayout::Vertical, WorkspaceLayout::Horizontal] {
+            assert_eq!(
+                shown(&[], Action::Maximize, layout),
+                Some("Super+m".to_owned())
+            );
+        }
     }
 }
