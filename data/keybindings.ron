@@ -116,6 +116,9 @@
     (modifiers: [Ctrl], key: "Print"): Spawn("wmde-screenshot full"),
     (modifiers: [Ctrl, Shift], key: "Print"): Spawn("wmde-screenshot screen"),
 
+    // WMDE: the calculator key of a keyboard. Spawn as well: there is no system action for it.
+    (modifiers: [], key: "XF86Calculator"): Spawn("wmde-calc"),
+
     // WMDE: Super pressed and released on its own opens and closes the Start menu, as in
     // Windows. System(Launcher) takes its command from system_actions.ron, which calls
     // fun.wmde.StartMenu on the session bus.

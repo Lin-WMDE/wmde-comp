@@ -1202,3 +1202,25 @@ mod follow_preferred_mode_tests {
         assert_eq!(config.mode, ((1151, 833), Some(59996)));
     }
 }
+
+#[cfg(test)]
+mod shipped_keybindings_tests {
+    use cosmic_settings_config::shortcuts::{Action, Binding, Modifiers, Shortcuts};
+    use xkbcommon::xkb::Keysym;
+
+    /// A line that does not parse takes every shortcut of the session with it: the reader
+    /// falls back to an empty map.
+    #[test]
+    fn the_shipped_map_parses_and_opens_the_calculator() {
+        let shipped: Shortcuts = ron::from_str(include_str!("../../data/keybindings.ron")).unwrap();
+        let key = Binding::new(Modifiers::new(), Some(Keysym::XF86_Calculator));
+
+        assert_eq!(
+            shipped.0.get(&key),
+            Some(&Action::Spawn("wmde-calc".to_owned()))
+        );
+        // Settings shows the key only when the binding counts as set.
+        assert!(key.is_set());
+        assert_eq!(key.to_string(), "XF86Calculator");
+    }
+}
