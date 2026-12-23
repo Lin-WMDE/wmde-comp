@@ -116,13 +116,23 @@ const RESCALE_ANIMATION_DURATION: f64 = 150.0;
 /// one where it was released, its title bar off the screen or under a panel, so the title bar is
 /// brought back into the work area.
 fn with_title_bar_in_reach(
+    location: Point<i32, Global>,
+    work_area: Rectangle<i32, Global>,
+) -> Point<i32, Global> {
+    let mut location = above_bottom_panel(location, work_area);
+    location.y = location.y.max(work_area.loc.y);
+    location
+}
+
+/// WMDE: `location` with the title bar no lower than the work area. A panel can be higher than
+/// the bottom edge zone, and a window dropped over the panel but short of the zone would leave
+/// its title bar under it.
+fn above_bottom_panel(
     mut location: Point<i32, Global>,
     work_area: Rectangle<i32, Global>,
 ) -> Point<i32, Global> {
-    location.y = location
-        .y
-        .min(work_area.loc.y + work_area.size.h - SSD_HEIGHT)
-        .max(work_area.loc.y);
+    let lowest = work_area.loc.y + work_area.size.h - SSD_HEIGHT;
+    location.y = location.y.min(lowest.max(work_area.loc.y));
     location
 }
 
@@ -1327,6 +1337,9 @@ impl Drop for MoveGrab {
                     }
                     if grab_state.fixed_size || previous == ManagedLayer::Sticky {
                         window_location = with_title_bar_in_reach(window_location, work_area);
+                    } else if grab_state.snapping_zone.is_none() && grab_state.snap_pick.is_none() {
+                        // The top is left alone: a window is moved past it on purpose.
+                        window_location = above_bottom_panel(window_location, work_area);
                     }
 
                     for old_output in window_outputs.iter().filter(|o| *o != &output) {
@@ -1617,6 +1630,19 @@ mod tests {
             with_title_bar_in_reach((700, lowest).into(), area),
             (700, lowest).into()
         );
+    }
+
+    #[test]
+    fn only_the_bottom_holds_a_window_with_edge_zones() {
+        let area = work_area(0, 48, 1920, 984);
+        let lowest = 48 + 984 - SSD_HEIGHT;
+        assert_eq!(
+            above_bottom_panel((700, 1040).into(), area),
+            (700, lowest).into()
+        );
+        for y in [-500, 0, 47, 48, lowest] {
+            assert_eq!(above_bottom_panel((-200, y).into(), area), (-200, y).into());
+        }
     }
 
     #[test]
