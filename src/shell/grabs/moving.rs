@@ -7,7 +7,7 @@ use crate::{
     shell::{
         CosmicMapped, CosmicSurface, Direction, ManagedLayer, ModalBehavior,
         element::tile_strip::{REVEAL_HEIGHT, TileStrip},
-        element::{CosmicMappedRenderElement, stack_hover::StackHover},
+        element::{CosmicMappedRenderElement, stack_hover::StackHover, window::SSD_HEIGHT},
         focus::target::{KeyboardFocusTarget, PointerFocusTarget},
         grabs::GrabType,
         layout::floating::{ANIMATION_DURATION, TiledCorners, tile_layouts::TILE_LAYOUTS},
@@ -111,14 +111,17 @@ impl SeatMovePendingState {
 
 const RESCALE_ANIMATION_DURATION: f64 = 150.0;
 
-/// WMDE: where a dropped window of one size lands. The drop at the top edge that maximizes any
-/// other window leaves this one where it was released, its title bar above the screen or under
-/// the panel, so it comes down to the top of the work area.
-fn below_top_edge(
+/// WMDE: where a dropped window of one size lands. The drops at the top and bottom edges that
+/// maximize or snap any other window leave this one where it was released, its title bar off the
+/// screen or under a panel, so the title bar is brought back into the work area.
+fn with_title_bar_in_reach(
     mut location: Point<i32, Global>,
     work_area: Rectangle<i32, Global>,
 ) -> Point<i32, Global> {
-    location.y = location.y.max(work_area.loc.y);
+    location.y = location
+        .y
+        .min(work_area.loc.y + work_area.size.h - SSD_HEIGHT)
+        .max(work_area.loc.y);
     location
 }
 
@@ -1304,7 +1307,7 @@ impl Drop for MoveGrab {
                         );
                     }
                     if grab_state.fixed_size {
-                        window_location = below_top_edge(window_location, work_area);
+                        window_location = with_title_bar_in_reach(window_location, work_area);
                     }
 
                     for old_output in window_outputs.iter().filter(|o| *o != &output) {
@@ -1543,30 +1546,65 @@ mod tests {
 
     #[test]
     fn a_title_bar_above_the_screen_comes_back() {
-        let landed = below_top_edge((700, -19).into(), work_area(0, 0, 1920, 1032));
+        let landed = with_title_bar_in_reach((700, -19).into(), work_area(0, 0, 1920, 1032));
         assert_eq!(landed, (700, 0).into());
     }
 
     #[test]
     fn a_title_bar_under_a_top_panel_comes_out() {
         let area = work_area(0, 48, 1920, 1032);
-        assert_eq!(below_top_edge((700, -19).into(), area), (700, 48).into());
-        assert_eq!(below_top_edge((700, 30).into(), area), (700, 48).into());
+        assert_eq!(
+            with_title_bar_in_reach((700, -19).into(), area),
+            (700, 48).into()
+        );
+        assert_eq!(
+            with_title_bar_in_reach((700, 30).into(), area),
+            (700, 48).into()
+        );
     }
 
     #[test]
     fn the_top_edge_is_the_one_of_the_output() {
         let area = work_area(0, 1080, 1920, 1032);
-        assert_eq!(below_top_edge((700, 1061).into(), area), (700, 1080).into());
+        assert_eq!(
+            with_title_bar_in_reach((700, 1061).into(), area),
+            (700, 1080).into()
+        );
     }
 
     #[test]
-    fn a_window_below_the_top_edge_stays_where_it_was_dropped() {
-        let area = work_area(0, 48, 1920, 1032);
-        // Hanging out over the other three edges is left alone.
-        assert_eq!(below_top_edge((-200, 48).into(), area), (-200, 48).into());
+    fn a_title_bar_under_a_bottom_panel_comes_out() {
+        let area = work_area(0, 0, 1920, 1032);
+        let lowest = 1032 - SSD_HEIGHT;
         assert_eq!(
-            below_top_edge((1800, 1000).into(), area),
+            with_title_bar_in_reach((700, 1040).into(), area),
+            (700, lowest).into()
+        );
+        assert_eq!(
+            with_title_bar_in_reach((700, lowest).into(), area),
+            (700, lowest).into()
+        );
+    }
+
+    #[test]
+    fn a_work_area_lower_than_a_title_bar_keeps_its_top() {
+        let area = work_area(0, 48, 1920, 20);
+        assert_eq!(
+            with_title_bar_in_reach((700, 300).into(), area),
+            (700, 48).into()
+        );
+    }
+
+    #[test]
+    fn a_window_with_its_title_bar_in_reach_stays_where_it_was_dropped() {
+        let area = work_area(0, 48, 1920, 1032);
+        // Hanging out over the sides and with its lower part over the bottom is left alone.
+        assert_eq!(
+            with_title_bar_in_reach((-200, 48).into(), area),
+            (-200, 48).into()
+        );
+        assert_eq!(
+            with_title_bar_in_reach((1800, 1000).into(), area),
             (1800, 1000).into()
         );
     }
