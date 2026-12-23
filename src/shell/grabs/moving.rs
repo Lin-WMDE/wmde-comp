@@ -404,8 +404,11 @@ impl MoveGrabState {
             .and_then(|(l, c)| TILE_LAYOUTS.get(l)?.cells.get(c))
             .map(|cell| cell.relative_geometry(non_exclusive_geometry, gaps))
             .or_else(|| {
+                // Over the tab bar of a stack the drop makes the window a tab, whatever edge
+                // the stack is at.
                 self.snapping_zone
                     .as_ref()
+                    .filter(|_| self.stacking_indicator.is_none())
                     .map(|t| t.overlay_geometry(non_exclusive_geometry, gaps))
             });
 
@@ -486,6 +489,21 @@ const SNAP_RANGE_MAXIMIZE: i32 = 22;
 const SNAP_RANGE_TOP: i32 = 16;
 
 impl SnappingZone {
+    /// WMDE: the snapped state a window dropped in this zone ends up in.
+    fn tiled_corner(&self) -> Option<TiledCorners> {
+        Some(match self {
+            SnappingZone::Maximize => return None,
+            SnappingZone::Top => TiledCorners::Top,
+            SnappingZone::TopLeft => TiledCorners::TopLeft,
+            SnappingZone::Left => TiledCorners::Left,
+            SnappingZone::BottomLeft => TiledCorners::BottomLeft,
+            SnappingZone::Bottom => TiledCorners::Bottom,
+            SnappingZone::BottomRight => TiledCorners::BottomRight,
+            SnappingZone::Right => TiledCorners::Right,
+            SnappingZone::TopRight => TiledCorners::TopRight,
+        })
+    }
+
     pub fn contains(
         &self,
         point: Point<i32, Local>,
@@ -1386,15 +1404,29 @@ impl Drop for MoveGrab {
                                 workspace.floating_layer.update_pointer_position(None);
                             }
 
+                            let dragged = grab_state.window.clone();
                             let (window, location) = workspace.floating_layer.drop_window(
                                 grab_state.window,
                                 window_location.to_local(&workspace.output),
                             );
+                            // WMDE: a window that joined a stack is a tab of it now, and the edge
+                            // it was dropped at must not move that stack.
+                            let snapping_zone =
+                                grab_state.snapping_zone.filter(|_| window == dragged);
+                            // WMDE: a dragged stack snaps to an edge the way a cell of the strip
+                            // does. `move_element` below is the keyboard move, and that one moves
+                            // the active tab within a stack or out of it.
+                            let stack_cell = snapping_zone
+                                .as_ref()
+                                .filter(|_| window.is_stack())
+                                .and_then(SnappingZone::tiled_corner)
+                                .map(TiledCorners::as_cell);
 
                             if matches!(previous, ManagedLayer::Floating)
                                 && let Some(cell) = grab_state
                                     .snap_pick
                                     .and_then(|(l, c)| TILE_LAYOUTS.get(l)?.cells.get(c))
+                                    .or(stack_cell.as_ref())
                             {
                                 // `last_geometry` holds the pre-drag geometry (set in
                                 // FloatingLayout::unmap); snap_to_cell must not lose it, or
@@ -1405,7 +1437,7 @@ impl Drop for MoveGrab {
                                     *window.last_geometry.lock().unwrap() = Some(geo);
                                 }
                             } else if matches!(previous, ManagedLayer::Floating)
-                                && let Some(sz) = grab_state.snapping_zone
+                                && let Some(sz) = snapping_zone
                             {
                                 // `last_geometry` was set to the pre-drag geometry(in FloatingLayout::unmap).
                                 // Snapshot it here and restore it after so "restore-to-floating" goes back to where the user had the window.
@@ -1593,6 +1625,30 @@ mod tests {
             with_title_bar_in_reach((700, 300).into(), area),
             (700, 48).into()
         );
+    }
+
+    /// What is previewed for a zone is the cell a dragged stack lands in.
+    #[test]
+    fn a_zone_previews_the_cell_a_stack_lands_in() {
+        let area = Rectangle::new((0, 0).into(), (1920, 1032).into());
+        for zone in [
+            SnappingZone::Top,
+            SnappingZone::TopLeft,
+            SnappingZone::Left,
+            SnappingZone::BottomLeft,
+            SnappingZone::Bottom,
+            SnappingZone::BottomRight,
+            SnappingZone::Right,
+            SnappingZone::TopRight,
+        ] {
+            let cell = zone.tiled_corner().unwrap().as_cell();
+            assert_eq!(
+                cell.relative_geometry(area, (4, 8)),
+                zone.overlay_geometry(area, (4, 8)),
+                "{zone:?}"
+            );
+        }
+        assert!(SnappingZone::Maximize.tiled_corner().is_none());
     }
 
     #[test]
