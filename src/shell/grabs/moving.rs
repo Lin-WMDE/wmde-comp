@@ -111,9 +111,10 @@ impl SeatMovePendingState {
 
 const RESCALE_ANIMATION_DURATION: f64 = 150.0;
 
-/// WMDE: where a dropped window of one size lands. The drops at the top and bottom edges that
-/// maximize or snap any other window leave this one where it was released, its title bar off the
-/// screen or under a panel, so the title bar is brought back into the work area.
+/// WMDE: where a dropped window that has no edge zones lands, a sticky one or one of a single
+/// size. The drops at the top and bottom edges that maximize or snap any other window leave this
+/// one where it was released, its title bar off the screen or under a panel, so the title bar is
+/// brought back into the work area.
 fn with_title_bar_in_reach(
     mut location: Point<i32, Global>,
     work_area: Rectangle<i32, Global>,
@@ -1324,7 +1325,7 @@ impl Drop for MoveGrab {
                             (work_area.loc.y + work_area.size.h - size.h).max(work_area.loc.y),
                         );
                     }
-                    if grab_state.fixed_size {
+                    if grab_state.fixed_size || previous == ManagedLayer::Sticky {
                         window_location = with_title_bar_in_reach(window_location, work_area);
                     }
 
