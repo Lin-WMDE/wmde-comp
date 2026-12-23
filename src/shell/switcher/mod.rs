@@ -42,7 +42,7 @@ pub mod layout;
 use std::{
     fmt,
     sync::{
-        Mutex,
+        Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -125,6 +125,22 @@ pub enum SwitcherKey {
     Release(SwitcherOp),
     /// Any other key: it never reaches the client, and `None` does nothing with it.
     Press(Option<SwitcherOp>),
+}
+
+/// The windows the `None` style walks, most recently used first: taken on the first press and
+/// frozen for as long as Alt or Super stays held. Each seat holds its own keys, so each has its
+/// own order.
+#[derive(Default)]
+pub struct CycleOrder(Mutex<Option<Vec<FocusTarget>>>);
+
+impl CycleOrder {
+    pub fn of(seat: &Seat<State>) -> MutexGuard<'_, Option<Vec<FocusTarget>>> {
+        seat.user_data()
+            .get_or_insert_threadsafe(CycleOrder::default)
+            .0
+            .lock()
+            .unwrap()
+    }
 }
 
 pub struct Session {

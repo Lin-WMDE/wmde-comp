@@ -296,12 +296,7 @@ pub struct Shell {
     pub session_lock: Option<SessionLock>,
     pub seats: Seats,
     pub previous_workspace_idx: Option<(Serial, WeakOutput, usize)>,
-    // Native alt-tab cycle state: an MRU-ordered window snapshot frozen for the
-    // duration of a modifier hold. Built on the first Tab, walked by locating the
-    // current focus within it, and cleared when the base modifier (Alt/Super) releases.
-    pub alt_tab: Option<Vec<FocusTarget>>,
-    // WMDE: the open window switcher, see `shell::switcher`. `alt_tab` above serves its
-    // `None` style, which keeps the switcher off the screen.
+    // WMDE: the open window switcher, see `shell::switcher`.
     pub switcher: Option<switcher::Session>,
     /// WMDE: a finished switcher session whose closing animation still runs.
     pub switcher_closing: Option<switcher::Session>,
@@ -1792,7 +1787,6 @@ impl Shell {
             override_redirect_windows: Vec::new(),
             session_lock: None,
             previous_workspace_idx: None,
-            alt_tab: None,
             switcher: None,
             switcher_closing: None,
             xwayland_keyboard_grab: None,
@@ -4779,7 +4773,7 @@ impl Shell {
 
     /// Cycle keyboard focus to the next/previous window of the active workspace,
     /// like a classic alt-tab. On the first Tab of a modifier hold the candidate order
-    /// is snapshotted MRU-first and frozen (see [`Shell::alt_tab`], cleared when the base
+    /// is snapshotted MRU-first and frozen (see [`switcher::CycleOrder`], cleared when the base
     /// modifier releases). Each press then locates the currently focused window inside the
     /// frozen order and steps one over, so holding the modifier walks every window (in
     /// either direction) instead of toggling two, and closing a window mid-cycle can't
@@ -4790,7 +4784,8 @@ impl Shell {
         forward: bool,
         seat: &Seat<State>,
     ) -> Option<KeyboardFocusTarget> {
-        if self.alt_tab.is_none() {
+        let mut snapshot = switcher::CycleOrder::of(seat);
+        if snapshot.is_none() {
             let output = seat.active_output();
             let set = self.workspaces.sets.get(&output)?;
             let workspace = &set.workspaces[set.active];
@@ -4808,13 +4803,13 @@ impl Shell {
                 }
             }
 
-            self.alt_tab = Some(order);
+            *snapshot = Some(order);
         }
 
         // Owned snapshot of the current keyboard focus (drops any keyboard borrow).
         let current = seat.get_keyboard().and_then(|k| k.current_focus());
 
-        let order = self.alt_tab.as_mut()?;
+        let order = snapshot.as_mut()?;
         // Drop windows that closed mid-cycle; we re-locate the focus by identity below,
         // so shifting indices here can never desync the cycle.
         order.retain(|t| t.alive());
@@ -4841,7 +4836,7 @@ impl Shell {
                 .collect::<Vec<_>>();
         let n = order.len();
         if n == 0 {
-            self.alt_tab = None;
+            *snapshot = None;
             return None;
         }
 
