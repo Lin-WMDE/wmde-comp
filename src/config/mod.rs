@@ -581,7 +581,7 @@ impl Config {
                     let mut config = output.config_mut();
                     config.position = (w, 0);
                 }
-                w += output.geometry().size.w as u32;
+                w += configured_width(output);
             }
 
             let mut backend = backend.lock();
@@ -1155,6 +1155,20 @@ fn follow_preferred_mode(output: &Output, config: &mut OutputConfig) {
     }
 }
 
+/// WMDE: the logical width `output` gets once its config is applied. `OutputExt::geometry` is not
+/// that yet: it still has the old size, and no size at all when a virtual screen changed its
+/// mode, because its new mode list came without the current one. A second screen connected by
+/// the same event was then placed on top of the first.
+fn configured_width(output: &Output) -> u32 {
+    let config = CompOutputConfig(output.config());
+    config
+        .transformed_size()
+        .to_f64()
+        .to_logical(config.0.scale)
+        .to_i32_round::<i32>()
+        .w as u32
+}
+
 /// WMDE: the shortcut a menu shows for `action`: the first one that does something. The defaults
 /// bind the workspace actions to all four arrows, and `State::handle_shortcut_action` ignores the
 /// two that point across `layout`.
@@ -1233,6 +1247,31 @@ mod follow_preferred_mode_tests {
         follow_preferred_mode(&output(true), &mut config);
         assert_eq!(config.mode, ((1150, 832), Some(59996)));
         assert_eq!(config.position, (10, 20));
+    }
+
+    /// What `populate_modes` leaves when the host resizes the screen: the new mode is the
+    /// preferred one, and the one still running is gone from the list.
+    #[test]
+    fn width_is_known_before_the_new_mode_runs() {
+        let output = output(true);
+        let running = Mode {
+            size: (1280, 800).into(),
+            refresh: 60000,
+        };
+        output.change_current_state(Some(running), None, None, None);
+        output.delete_mode(running);
+        output
+            .user_data()
+            .insert_if_missing(|| RefCell::new(stored()));
+        follow_preferred_mode(&output, &mut output.config_mut());
+
+        assert_eq!(output.geometry().size.w, 0);
+        assert_eq!(configured_width(&output), 1150);
+
+        output.config_mut().scale = 2.0;
+        assert_eq!(configured_width(&output), 575);
+        output.config_mut().transform = TransformDef::_90;
+        assert_eq!(configured_width(&output), 416);
     }
 
     #[test]
