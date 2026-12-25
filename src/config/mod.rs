@@ -794,8 +794,9 @@ fn get_config<T: Default + serde::de::DeserializeOwned>(
 }
 
 // WMDE: get_config falls back to T::default(), which is wrong for a key whose own default is
-// not the type's - a transient read error would switch pointer_edge_remap off instead of
-// leaving it on. This takes the fallback from the caller instead.
+// not the type's - a key removed by a settings import, or a transient read error, would switch
+// pointer_edge_remap off instead of leaving it on. This takes the fallback from the caller
+// instead.
 fn get_config_or<T: serde::de::DeserializeOwned>(
     config: &cosmic_config::Config,
     key: &str,
@@ -914,7 +915,11 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                 update_input(state);
             }
             "input_touchpad" => {
-                let value = get_config::<InputConfig>(&config, "input_touchpad");
+                let value = get_config_or(
+                    &config,
+                    "input_touchpad",
+                    CosmicCompConfig::default().input_touchpad,
+                );
                 state.common.config.cosmic_conf.input_touchpad = value;
                 update_input(state);
             }
@@ -997,7 +1002,11 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                 }
             }
             "focus_follows_cursor_delay" => {
-                let new = get_config::<u64>(&config, "focus_follows_cursor_delay");
+                let new = get_config_or(
+                    &config,
+                    "focus_follows_cursor_delay",
+                    CosmicCompConfig::default().focus_follows_cursor_delay,
+                );
                 if new != state.common.config.cosmic_conf.focus_follows_cursor_delay {
                     state.common.config.cosmic_conf.focus_follows_cursor_delay = new;
                 }
@@ -1060,7 +1069,11 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut 
                 }
             }
             "cursor_shake_to_find" => {
-                let new = get_config::<bool>(&config, "cursor_shake_to_find");
+                let new = get_config_or(
+                    &config,
+                    "cursor_shake_to_find",
+                    CosmicCompConfig::default().cursor_shake_to_find,
+                );
                 state.common.config.cosmic_conf.cursor_shake_to_find = new;
             }
             // WMDE: read when the switcher opens, so a change applies from the next opening.
