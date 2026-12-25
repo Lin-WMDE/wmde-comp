@@ -126,6 +126,24 @@ fn size_limits(window: &CosmicMapped) -> (Size<i32, Logical>, Size<i32, Logical>
     )
 }
 
+/// WMDE: where a window that covered `initial` is once dragging `edges` made it `size`: the
+/// edges opposite the dragged ones stay where they were.
+/// [`ResizeSurfaceGrab::apply_resize_to_location`] places the committed window the same way.
+fn resized_location(
+    initial: Rectangle<i32, Local>,
+    edges: ResizeEdge,
+    size: Size<i32, Logical>,
+) -> Point<i32, Local> {
+    let mut location = initial.loc;
+    if edges.intersects(ResizeEdge::LEFT) {
+        location.x += initial.size.w - size.w;
+    }
+    if edges.intersects(ResizeEdge::TOP) {
+        location.y += initial.size.h - size.h;
+    }
+    location
+}
+
 /// WMDE: takes a window out of a group mid-drag, leaving it where it is.
 fn release_member(window: &CosmicMapped) {
     window.set_resizing(false);
@@ -160,11 +178,8 @@ impl ResizeSurfaceGrab {
         let left_right = ResizeEdge::LEFT | ResizeEdge::RIGHT;
         let top_bottom = ResizeEdge::TOP | ResizeEdge::BOTTOM;
 
-        let mut location_diff = Point::default();
-
         if self.edges.intersects(left_right) {
             if self.edges.intersects(ResizeEdge::LEFT) {
-                location_diff.x += dx;
                 dx = -dx;
             }
 
@@ -192,7 +207,6 @@ impl ResizeSurfaceGrab {
 
         if self.edges.intersects(top_bottom) {
             if self.edges.intersects(ResizeEdge::TOP) {
-                location_diff.y += dy;
                 dy = -dy;
             }
 
@@ -229,7 +243,17 @@ impl ResizeSurfaceGrab {
         new_window_height = new_window_height.max(min_height).min(max_height);
 
         self.last_window_size = (new_window_width, new_window_height).into();
-        self.last_window_location = self.initial_window_location + location_diff.to_i32_round();
+        // WMDE: from the size, not from the pointer: the size stops at the limits of the window
+        // and at the screen edge, and a location that went on with the pointer would report the
+        // window where it is not.
+        self.last_window_location = resized_location(
+            Rectangle::new(
+                self.initial_window_location,
+                self.initial_window_size.as_local(),
+            ),
+            self.edges,
+            self.last_window_size,
+        );
 
         let win_loc = self.last_window_location.to_global(&self.output);
         self.window.set_resizing(true);
@@ -922,5 +946,30 @@ impl Drop for ResizeSurfaceGrab {
     fn drop(&mut self) {
         let cursor_state = self.seat.user_data().get::<CursorState>().unwrap();
         cursor_state.lock().unwrap().unset_shape();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn moved_to(edges: ResizeEdge, size: (i32, i32)) -> (i32, i32) {
+        let initial = Rectangle::new((448, 130).into(), (1024, 692).into());
+        resized_location(initial, edges, size.into()).into()
+    }
+
+    #[test]
+    fn the_far_edges_stay_in_place() {
+        assert_eq!(moved_to(ResizeEdge::TOP, (1024, 180)), (448, 642));
+        assert_eq!(moved_to(ResizeEdge::LEFT, (360, 692)), (1112, 130));
+        assert_eq!(moved_to(ResizeEdge::TOP_LEFT, (360, 180)), (1112, 642));
+        assert_eq!(moved_to(ResizeEdge::TOP_LEFT, (1100, 700)), (372, 122));
+    }
+
+    #[test]
+    fn dragging_right_or_bottom_moves_nothing() {
+        assert_eq!(moved_to(ResizeEdge::BOTTOM_RIGHT, (360, 180)), (448, 130));
+        assert_eq!(moved_to(ResizeEdge::TOP_RIGHT, (360, 180)), (448, 642));
+        assert_eq!(moved_to(ResizeEdge::BOTTOM_LEFT, (360, 180)), (1112, 130));
     }
 }
